@@ -55,3 +55,4 @@ supabase/.temp/
 # the transcripts are the eval and belong in the repo.
 voice-recordings/audio
 voice-recordings/runs
+voice-recordings/segments
