@@ -134,7 +134,7 @@ describe('guardExtraction', () => {
   it('asks before accepting a future date', () => {
     const decision = guardExtraction({
       utterance: 'spent 500 on groceries tomorrow',
-      extraction: extraction({ date: '2026-12-31' }),
+      extraction: extraction({ amount: 500, date: '2026-12-31' }),
       today: TODAY,
     });
     expect(decision.action).toBe('ask');
@@ -174,7 +174,7 @@ describe('guardExtraction', () => {
 
   it('does not flag a small amount for read-back', () => {
     const decision = guardExtraction({
-      utterance: 'spent 200 on petrol',
+      utterance: `spent ${CONFIRMATION_THRESHOLD - 1} on petrol`,
       extraction: extraction({ amount: CONFIRMATION_THRESHOLD - 1 }),
       today: TODAY,
     });

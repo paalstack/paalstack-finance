@@ -14,10 +14,12 @@
  * why the recording pack exists: it turns "how accurate is voice?" into an
  * arithmetic question instead of a judgement call.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { categoryLabels, extractVoiceTransaction } from '../src/lib/voice/extract';
+import { guardExtraction } from '../src/lib/voice/guard';
+import { voiceExtractionSchema } from '../src/lib/voice/schema';
 import { buildReport, formatReport, scoreCase, type ScoredCase } from '../src/lib/voice/scorer';
 import { summariseWer } from '../src/lib/voice/wer';
 
@@ -131,6 +133,10 @@ const main = async (): Promise<void> => {
   console.log(
     `mean WER (digits masked): ${pct(wer.meanMaskedWer)}  (gap = number formatting, not mishearing)`
   );
+  console.log(
+    `mean WER (scripts compared literally): ${pct(wer.meanLiteralWer)}  ` +
+      `(gap from the phonetic number = right words, different script)`
+  );
   console.log(`median WER:      ${pct(wer.medianWer)}`);
   console.log(`exact matches:   ${wer.exactMatches}/${wer.files}`);
   console.log(`numbers intact:  ${wer.numbersIntact}/${wer.files}  (the field that must survive)`);
@@ -216,6 +222,78 @@ const main = async (): Promise<void> => {
     byCondition.set(entry.prompt.condition, bucket);
   }
 
+  /**
+   * What the guard would actually let reach the ledger.
+   *
+   * The extraction score measures the model. This measures the model plus the
+   * guard, which is the only thing that matters: an amount the speaker never
+   * said is a defect whether or not the model was confident about it.
+   */
+  let unsafeWrites = 0;
+  let asked = 0;
+  let written = 0;
+  const unsafeIds: string[] = [];
+  for (const [index, row] of scored.entries()) {
+    const entry = paired[index];
+    if (!entry) continue;
+    const parsed = voiceExtractionSchema.safeParse(row.actual);
+    if (!parsed.success) continue;
+
+    const decision = guardExtraction({
+      utterance: entry.heard.text,
+      extraction: parsed.data,
+      today: referenceDate,
+    });
+
+    const shouldNotWrite =
+      entry.prompt.expected.is_transaction === false ||
+      entry.prompt.expected.amount === null ||
+      entry.prompt.expected.type === null;
+
+    if (decision.action === 'write') {
+      written += 1;
+      // The amount the speaker said, versus the amount about to be posted.
+      const said = entry.prompt.expected.amount;
+      const posted = parsed.data.amount;
+      if (shouldNotWrite || (said !== null && posted !== null && Math.abs(said - posted) > 0.01)) {
+        unsafeWrites += 1;
+        unsafeIds.push(entry.prompt.id);
+      }
+    } else {
+      asked += 1;
+    }
+  }
+
+  console.log('');
+  console.log('=== guard (what reaches the ledger) ===');
+  console.log(`would write:    ${written}`);
+  console.log(`would ask:      ${asked}`);
+  console.log(`UNSAFE WRITES:  ${unsafeWrites}${unsafeWrites ? ` (${unsafeIds.join(', ')})` : ''}`);
+
+  const artifactDir = join(options.dir, 'runs');
+  mkdirSync(artifactDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const artifactPath = join(artifactDir, `asr-${stamp}.json`);
+  writeFileSync(
+    artifactPath,
+    JSON.stringify(
+      {
+        ranAt: new Date().toISOString(),
+        asr: options.asr,
+        wer,
+        report: { ...report, failures: report.failures.map((row) => row.id) },
+        guard: { written, asked, unsafeWrites, unsafeIds },
+        cases: scored.map((row, index) => ({
+          ...row,
+          condition: paired[index]?.prompt.condition,
+          said: paired[index]?.prompt.say,
+        })),
+      },
+      null,
+      2
+    )
+  );
+
   console.log('');
   console.log('by condition (the outdoor number is the product):');
   for (const [condition, bucket] of [...byCondition.entries()].sort()) {
@@ -225,6 +303,8 @@ const main = async (): Promise<void> => {
       `  ${condition.padEnd(12)} extraction ${pct(usable).padStart(6)}  recognition WER ${pct(meanWer).padStart(6)}  (${bucket.usable}/${bucket.total})`
     );
   }
+
+  console.log(`\nartifact: ${artifactPath}`);
 };
 
 main().catch((error) => {

@@ -17,6 +17,17 @@ itself instead of silently shifting every label after it.
 Segments that match nothing are reported, not guessed at: a wrong label is
 worse than a missing one, because it would score the extractor against the
 wrong reference.
+
+Two things learned from the first real recording (an m4a off a phone, 75s,
+15 lines):
+
+  * Output is transcoded to 16 kHz mono WAV rather than stream-copied. A phone
+    gives you AAC in an MP4 container; `-c copy` into `.ogg` fails outright.
+    Whisper wants 16 kHz mono anyway, so this is also the cheaper input.
+  * Inter-word pauses inside a sentence are 0.6-0.9s, and a gap between lines
+    is 1.4s or more. A fixed threshold alone therefore over-splits. The batch
+    size is known, so when detection yields too many segments the smallest gaps
+    are merged until the count matches, and every merge is printed.
 """
 import argparse
 import json
@@ -27,9 +38,11 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 # A gap shorter than this is part of the sentence, not a break between lines.
-MIN_GAP_SECONDS = 1.0
+DEFAULT_MERGE_GAP = 1.3
 # Discard blips: a 0.2s segment is a cough or a chair, not a spoken line.
 MIN_SEGMENT_SECONDS = 0.6
+# Padding keeps the first and last phoneme; a tight cut loses "naan" or "ruba".
+PAD = 0.15
 
 
 def probe_duration(path: Path) -> float:
@@ -68,14 +81,46 @@ def detect_speech_regions(path: Path, noise_db: int, min_silence: float):
     return [(a, b) for a, b in regions if (b - a) >= MIN_SEGMENT_SECONDS]
 
 
+def merge_close_regions(regions, gap: float):
+    """Joins regions whose silence gap is shorter than `gap`."""
+    if not regions:
+        return []
+    merged = [list(regions[0])]
+    for start, end in regions[1:]:
+        if start - merged[-1][1] < gap:
+            merged[-1][1] = end
+        else:
+            merged.append([start, end])
+    return [(a, b) for a, b in merged]
+
+
+def merge_to_count(regions, expected: int):
+    """
+    While there are more segments than expected lines, merge the pair separated
+    by the shortest silence. Deterministic, and every merge is reported so a
+    wrong one is visible rather than silent.
+    """
+    work = list(regions)
+    merges = []
+    while len(work) > expected and len(work) > 1:
+        gaps = [(work[i + 1][0] - work[i][1], i) for i in range(len(work) - 1)]
+        smallest_gap, index = min(gaps)
+        merges.append((work[index][0], work[index + 1][1], smallest_gap))
+        work[index:index + 2] = [(work[index][0], work[index + 1][1])]
+    return work, merges
+
+
 def cut(source: Path, start: float, end: float, target: Path) -> None:
-    # A little padding on each side keeps the first and last phoneme, which is
-    # exactly where a tight cut loses the word "naan" or the final "ruba".
-    pad = 0.15
+    """
+    Transcodes rather than stream-copies: phone audio is AAC in MP4, which
+    cannot be copied into a WAV or OGG target, and whisper wants 16 kHz mono.
+    """
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-         "-i", str(source), "-ss", f"{max(0.0, start - pad):.3f}",
-         "-to", f"{end + pad:.3f}", "-c", "copy", str(target)],
+         "-i", str(source),
+         "-ss", f"{max(0.0, start - PAD):.3f}",
+         "-to", f"{end + PAD:.3f}",
+         "-ar", "16000", "-ac", "1", str(target)],
         check=True,
     )
 
@@ -97,8 +142,11 @@ def main() -> int:
     parser.add_argument("--input", required=True, help="the single long voice note")
     parser.add_argument("--batch", required=True, help="quiet | street | vehicle | indoor-tv")
     parser.add_argument("--dir", default="voice-recordings")
-    parser.add_argument("--noise-db", type=int, default=-35)
-    parser.add_argument("--min-silence", type=float, default=MIN_GAP_SECONDS)
+    parser.add_argument("--noise-db", type=int, default=-20,
+                        help="silence threshold; -35 misses a phone mic's noise floor")
+    parser.add_argument("--min-silence", type=float, default=0.8)
+    parser.add_argument("--merge-gap", type=float, default=DEFAULT_MERGE_GAP,
+                        help="silences shorter than this are inside a sentence")
     parser.add_argument("--model", default="large-v3")
     parser.add_argument("--dry-split", action="store_true",
                         help="split and list segments without transcribing")
@@ -122,10 +170,26 @@ def main() -> int:
     regions = detect_speech_regions(source, args.noise_db, args.min_silence)
     print(f"detected {len(regions)} speech segments", file=sys.stderr)
 
+    regions = merge_close_regions(regions, args.merge_gap)
     if len(regions) != len(batch):
         print(
-            f"WARNING: expected {len(batch)} segments, found {len(regions)}. "
-            "Matching will still run; unmatched lines are reported.",
+            f"after merging gaps < {args.merge_gap}s: {len(regions)} segments "
+            f"(expected {len(batch)})",
+            file=sys.stderr,
+        )
+
+    if len(regions) > len(batch):
+        regions, merges = merge_to_count(regions, len(batch))
+        print(
+            f"merged {len(merges)} more pair(s) to reach {len(batch)}:",
+            file=sys.stderr,
+        )
+        for start, end, gap in merges:
+            print(f"  joined {start:.2f}s-{end:.2f}s across a {gap:.2f}s gap", file=sys.stderr)
+    elif len(regions) < len(batch):
+        print(
+            f"WARNING: fewer segments than lines. A line was skipped or two ran "
+            f"together. Matching will report which lines were not found.",
             file=sys.stderr,
         )
 
@@ -136,13 +200,16 @@ def main() -> int:
 
     segments = []
     for index, (start, end) in enumerate(regions):
-        target = seg_dir / f"seg-{index + 1:02d}.ogg"
+        target = seg_dir / f"seg-{index + 1:02d}.wav"
         cut(source, start, end, target)
-        segments.append({"index": index, "start": round(start, 2), "end": round(end, 2), "path": target})
-        print(f"  segment {index + 1}: {start:.2f}s - {end:.2f}s ({end - start:.2f}s)", file=sys.stderr)
+        segments.append({"index": index, "start": round(start, 2), "end": round(end, 2),
+                         "path": target})
+        print(f"  segment {index + 1}: {start:.2f}s - {end:.2f}s ({end - start:.2f}s)",
+              file=sys.stderr)
 
     if args.dry_split:
-        print(json.dumps([{k: v for k, v in s.items() if k != "path"} for s in segments], indent=2))
+        print(json.dumps([{k: v for k, v in s.items() if k != "path"} for s in segments],
+                         indent=2))
         return 0
 
     from faster_whisper import WhisperModel
@@ -160,7 +227,8 @@ def main() -> int:
     pairs = []
     for segment in segments:
         for prompt in batch:
-            pairs.append((similarity(segment["heard"], prompt["say"]), segment["index"], prompt["id"]))
+            pairs.append((similarity(segment["heard"], prompt["say"]),
+                          segment["index"], prompt["id"]))
     pairs.sort(reverse=True)
 
     assigned_segments: dict[int, str] = {}
@@ -185,14 +253,16 @@ def main() -> int:
         prompt_id = assigned_segments.get(segment["index"])
         if prompt_id is None:
             unmatched.append(segment["index"] + 1)
-            print(f"  seg {segment['index'] + 1}: UNMATCHED  {segment['heard'][:60]!r}", file=sys.stderr)
+            print(f"  seg {segment['index'] + 1}: UNMATCHED  {segment['heard'][:60]!r}",
+                  file=sys.stderr)
             continue
-        final = audio_dir / f"{prompt_id}{segment['path'].suffix}"
+        final = audio_dir / f"{prompt_id}.wav"
         cut(source, segment["start"], segment["end"], final)
         transcripts[prompt_id] = segment["heard"]
         score = similarity(segment["heard"], by_id[prompt_id]["say"])
         print(
-            f"  seg {segment['index'] + 1} -> {prompt_id} ({score:.2f})  {segment['heard'][:55]!r}",
+            f"  seg {segment['index'] + 1} -> {prompt_id} ({score:.2f})  "
+            f"{segment['heard'][:55]!r}",
             file=sys.stderr,
         )
 

@@ -55,6 +55,42 @@ UNSAFE WRITES: 0
 An unsafe write is a case where the reference answer says the ledger should not
 have been touched, and the guard allowed a write anyway.
 
+## First real recording
+
+One 75-second phone memo, 15 lines read in a quiet room: 11 lines scored, 4
+excluded because two pairs were read without a pause and merged into one
+segment.
+
+| Metric                    | Written text (31 cases) | Real speech (11 cases) |
+| ------------------------- | ----------------------- | ---------------------- |
+| usable                    | 96.8%                   | 63.6%                  |
+| amount correct            | 100%                    | 72.7%                  |
+| date correct              | 100%                    | 100%                   |
+| unsafe writes after guard | 0                       | 0                      |
+
+The gap is the product. Written text measures the extractor; speech measures
+the extractor plus the recogniser, and the recogniser is where it breaks.
+
+What actually went wrong, and what each failure cost:
+
+| Said                         | Extracted          | Error            |
+| ---------------------------- | ------------------ | ---------------- |
+| వెయ్యి ఐదు వందల (1,500)      | 100                | 15x low          |
+| डेढ़ हज़ार (1,500)           | 1,000              | 33% low          |
+| లక్షన్నర (1,50,000)          | 1,00,000           | 50,000 low       |
+| "Spent 5k on flight tickets" | 5,000, no currency | currency dropped |
+
+Three of the four are the same defect: a spoken number word was misread as a
+number of the wrong magnitude. None raised an error. All three would have
+posted, because the guard only checked that an amount was positive and
+plausible.
+
+That is now closed by `amount-check.ts`: the guard re-derives the numbers the
+speaker could have said and refuses the write when the extracted amount matches
+none of them. It asks "I heard ₹1,000 but the amount in '<utterance>' sounds
+like 1,500. Which is right?" Replaying it over the recording: 7 writes, 4 asks,
+**0 unsafe writes**.
+
 ## Current results
 
 31 cases, four consecutive runs on `nvidia/nemotron-3-ultra-550b-a55b:free`:
@@ -69,6 +105,9 @@ have been touched, and the guard allowed a write anyway.
 
 The one model failure is `gap-02` ("Amazon 1500"), which the guard turns into a
 clarifying question.
+
+The written-text number is the ceiling, not the forecast. See the recording
+section above for what real speech does.
 
 ## The honest caveat, which is large
 

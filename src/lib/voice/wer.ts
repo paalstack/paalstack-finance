@@ -1,3 +1,5 @@
+import { romanize } from './transliterate';
+
 /**
  * Word error rate, for measuring the recogniser.
  *
@@ -17,18 +19,29 @@
  * measured.
  */
 
-const normalise = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    // Keep letters and digits from any script, plus spaces. Punctuation and
-    // currency symbols are formatting, not words.
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(' ')
-    .filter(Boolean);
+/**
+ * Normalises to comparable tokens.
+ *
+ * `phonetic` romanises every supported script first, which is what makes a
+ * correct transcription in a different script score as correct. Without it the
+ * first real recording scored 271% WER on a line that was heard perfectly,
+ * because Latin Tanglish was compared against Tamil characters.
+ */
+const normalise = (text: string, phonetic: boolean): string[] => {
+  const base = phonetic ? romanize(text) : text.toLowerCase();
+  return (
+    base
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      // Keep letters and digits from any script, plus spaces. Punctuation and
+      // currency symbols are formatting, not words.
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(' ')
+      .filter(Boolean)
+  );
+};
 
 /** Levenshtein distance over token arrays. */
 const editDistance = (reference: string[], hypothesis: string[]): number => {
@@ -62,9 +75,18 @@ export type WerResult = {
   exact: boolean;
 };
 
-export const wordErrorRate = (reference: string, hypothesis: string): WerResult => {
-  const ref = normalise(reference);
-  const hyp = normalise(hypothesis);
+/**
+ * @param phonetic romanise before comparing. Defaults to true, because the
+ *   common failure of a multilingual recogniser is writing the right words in a
+ *   different script, and scoring that as a recognition error is simply wrong.
+ */
+export const wordErrorRate = (
+  reference: string,
+  hypothesis: string,
+  phonetic = true
+): WerResult => {
+  const ref = normalise(reference, phonetic);
+  const hyp = normalise(hypothesis, phonetic);
 
   // An empty reference has no meaningful denominator. Treat a correct empty
   // hypothesis as perfect and anything else as a total failure, rather than
@@ -121,10 +143,16 @@ export const maskedWordErrorRate = (reference: string, hypothesis: string): numb
   return wordErrorRate(mask(reference), mask(hypothesis)).wer;
 };
 
+/** The same comparison without romanisation, to show what the script did. */
+export const literalWordErrorRate = (reference: string, hypothesis: string): number =>
+  wordErrorRate(reference, hypothesis, false).wer;
+
 export type WerSummary = {
   files: number;
   meanWer: number;
   meanMaskedWer: number;
+  /** Mean WER if scripts are compared literally; the gap is script, not sound. */
+  meanLiteralWer: number;
   medianWer: number;
   exactMatches: number;
   /** Files where every number spoken was heard correctly. */
@@ -140,6 +168,7 @@ export const summariseWer = (
       files: 0,
       meanWer: 0,
       meanMaskedWer: 0,
+      meanLiteralWer: 0,
       medianWer: 0,
       exactMatches: 0,
       numbersIntact: 0,
@@ -164,6 +193,11 @@ export const summariseWer = (
     meanMaskedWer:
       scored.reduce((total, row) => total + maskedWordErrorRate(row.reference, row.hypothesis), 0) /
       scored.length,
+    meanLiteralWer:
+      scored.reduce(
+        (total, row) => total + literalWordErrorRate(row.reference, row.hypothesis),
+        0
+      ) / scored.length,
     medianWer: median,
     exactMatches: scored.filter((row) => row.exact).length,
     numbersIntact: scored.filter((row) => row.numbersIntact).length,

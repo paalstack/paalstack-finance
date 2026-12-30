@@ -1,3 +1,5 @@
+import { checkAmountSupported } from './amount-check';
+
 import type { VoiceExtraction } from './schema';
 
 /**
@@ -22,6 +24,7 @@ export type GuardDecision =
 export type GuardReason =
   | 'not_a_transaction'
   | 'missing_amount'
+  | 'unsupported_amount'
   | 'missing_direction'
   | 'ambiguous_direction'
   | 'implausible_amount'
@@ -200,6 +203,30 @@ export const guardExtraction = ({
       action: 'ask',
       reason: 'implausible_amount',
       question: `That is ${extraction.amount.toLocaleString('en-IN')} ${extraction.currency ?? 'INR'}. Is that the right amount?`,
+    };
+  }
+
+  /**
+   * The amount must be traceable to a number the speaker actually said.
+   *
+   * The real recording produced 100 for "one thousand five hundred", 1000 for
+   * "one and a half thousand", and 100000 for "one and a half lakh". All three
+   * were positive, all three were plausible, and all three would have posted.
+   * Plausibility is not the same as support.
+   *
+   * When the utterance contains a number and none of them match the extracted
+   * amount, this is a recognition or extraction failure, not a transaction.
+   */
+  const support = checkAmountSupported(extraction.amount, utterance);
+  if (!support.supported) {
+    const heard = support.heard
+      .map((entry) => entry.value.toLocaleString('en-IN'))
+      .slice(0, 3)
+      .join(' or ');
+    return {
+      action: 'ask',
+      reason: 'unsupported_amount',
+      question: `I heard ${formatAmount(extraction)} but the amount in "${utterance}" sounds like ${heard}. Which is right?`,
     };
   }
 

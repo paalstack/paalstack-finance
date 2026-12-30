@@ -1,0 +1,356 @@
+/**
+ * Checks that an extracted amount is actually supported by the utterance.
+ *
+ * Why this exists: the first real recording produced three amounts the speaker
+ * never said. "భోజనానికి వెయ్యి ఐదు వందల రూపాయలు" (one thousand five hundred) came
+ * back as 100. "डेढ़ हज़ार" (one and a half thousand) came back as 1000.
+ * "లక్షన్నర" (one and a half lakh) came back as 100000. Every one of those would
+ * have posted to the ledger, because the guard only checked that the amount was
+ * positive and plausible.
+ *
+ * An amount that cannot be traced to a number the speaker uttered is a guess,
+ * whatever the model's confidence. This module finds the numbers a listener
+ * could hear, and the guard refuses the write when the extracted amount matches
+ * none of them.
+ *
+ * How it works: digits are matched directly. Number words are tokenised in
+ * order, longest word first, then composed with the ordinary rules of spoken
+ * arithmetic, where a scale word multiplies what precedes it and a larger scale
+ * closes the group:
+ *
+ *   "two thousand five hundred"  ->  2*1000 + 5*100  =  2500
+ *   "வెయ్యి ఐదు వందల"           ->  1000 + 5*100     =  1500
+ *
+ * Scope, stated plainly: the lexicon covers digits, English number words,
+ * Indian scale words, and the forms in the recording pack. It is not a general
+ * number parser. A word outside this list is invisible, so the check fails open
+ * for exotic phrasing rather than blocking a valid transaction. That trade is
+ * deliberate: a false block teaches the user to distrust the app, while a
+ * missed exotic number is still caught by the read-back.
+ */
+
+/** A number the utterance appears to contain, and where it came from. */
+export type SpokenNumber = {
+  value: number;
+  /** The text that produced it, for the clarification question. */
+  source: string;
+};
+
+type Token =
+  | { kind: 'unit'; value: number; source: string }
+  | { kind: 'scale'; value: number; source: string }
+  /**
+   * A Hindi fractional unit: डेढ़ (1.5), ढाई (2.5). It multiplies the scale that
+   * follows it rather than adding to it, so "डेढ़ हज़ार" is 1500 and not
+   * 1.5 + 1000. Treating it as an ordinary unit made the composer read the
+   * bare scale "हज़ार" as 1000 on its own, which reported 1000 as a number the
+   * speaker said and made the wrong amount look supported.
+   */
+  | { kind: 'fraction'; value: number; source: string };
+
+/**
+ * Scale words. A scale at or above 1000 closes the group in front of it, which
+ * is why "two thousand five hundred" is 2500 and not 200500.
+ */
+const SCALES: { words: string[]; value: number }[] = [
+  {
+    words: ['crore', 'crores', 'கோடி', 'करोड़', 'కోటి'],
+    value: 10_000_000,
+  },
+  {
+    // "lakshanara" and its misheard variants are one word in Telugu, handled in
+    // COMPOUNDS below.
+    words: ['lakh', 'lakhs', 'lak', 'லட்சம்', 'இலட்சம்', 'लाख', 'లక్ష'],
+    value: 100_000,
+  },
+  {
+    words: [
+      'thousand',
+      'k',
+      'ஆயிரம்',
+      'ஆயிரத்து',
+      'ஆயிரத்து',
+      'हज़ार',
+      'हजार',
+      'వేల',
+      'వెయ్యి',
+      'వేయి',
+    ],
+    value: 1_000,
+  },
+  {
+    words: ['hundred', 'நூறு', 'सौ', 'వంద', 'వందల'],
+    value: 100,
+  },
+];
+
+/**
+ * Hindi fractions. Separate from UNITS because they multiply the next scale
+ * instead of adding to the running total.
+ */
+const FRACTIONS: { words: string[]; value: number }[] = [
+  { words: ['डेढ़', 'dedh'], value: 1.5 },
+  { words: ['ढाई', 'dhai'], value: 2.5 },
+  { words: ['सवा', 'sawa'], value: 1.25 },
+  { words: ['पौने', 'paune'], value: 0.75 },
+];
+
+/**
+ * Units. English is composed from digits and tens; the Indian languages name
+ * most numbers as a single word, so each word is a unit that composes with the
+ * scale that follows it.
+ */
+const UNITS: { words: string[]; value: number }[] = [
+  // English
+  { words: ['zero'], value: 0 },
+  { words: ['one'], value: 1 },
+  { words: ['two'], value: 2 },
+  { words: ['three'], value: 3 },
+  { words: ['four'], value: 4 },
+  { words: ['five'], value: 5 },
+  { words: ['six'], value: 6 },
+  { words: ['seven'], value: 7 },
+  { words: ['eight'], value: 8 },
+  { words: ['nine'], value: 9 },
+  { words: ['ten'], value: 10 },
+  { words: ['eleven'], value: 11 },
+  { words: ['twelve'], value: 12 },
+  { words: ['thirteen'], value: 13 },
+  { words: ['fourteen'], value: 14 },
+  { words: ['fifteen'], value: 15 },
+  { words: ['sixteen'], value: 16 },
+  { words: ['seventeen'], value: 17 },
+  { words: ['eighteen'], value: 18 },
+  { words: ['nineteen'], value: 19 },
+  { words: ['twenty'], value: 20 },
+  { words: ['thirty'], value: 30 },
+  { words: ['forty'], value: 40 },
+  { words: ['fifty'], value: 50 },
+  { words: ['sixty'], value: 60 },
+  { words: ['seventy'], value: 70 },
+  { words: ['eighty'], value: 80 },
+  { words: ['ninety'], value: 90 },
+
+  // Tamil, as single words. These are the forms the recording pack uses.
+  { words: ['ஐந்நூறு'], value: 500 },
+  { words: ['இருநூறு'], value: 200 },
+  { words: ['முந்நூறு'], value: 300 },
+  { words: ['நானூறு'], value: 400 },
+  { words: ['அறுநூறு'], value: 600 },
+  { words: ['எழுநூறு'], value: 700 },
+  { words: ['எண்ணூறு'], value: 800 },
+  { words: ['தொள்ளாயிரம்'], value: 900 },
+  { words: ['இருபத்தைந்தாயிரம்'], value: 25_000 },
+  { words: ['ஐம்பதாயிரம்'], value: 50_000 },
+  { words: ['மூவாயிரம்'], value: 3_000 },
+  { words: ['ஐம்பது'], value: 50 },
+  { words: ['இருபது'], value: 20 },
+  { words: ['நூறு'], value: 100 },
+  { words: ['ஆயிரம்'], value: 1_000 },
+
+  // Telugu, as single words and phrases.
+  { words: ['యాభై'], value: 50 },
+  { words: ['నూరు'], value: 100 },
+  { words: ['ఐదు'], value: 5 },
+  { words: ['రెండు'], value: 2 },
+  { words: ['మూడు'], value: 3 },
+  { words: ['పది'], value: 10 },
+  { words: ['ఎనిమిది'], value: 8 },
+  { words: ['తొమ్మిది'], value: 9 },
+];
+
+/**
+ * Words that are a whole amount by themselves, including the compound forms
+ * the recording pack uses. These are matched before the composer runs, so they
+ * win over a partial reading of the same string.
+ */
+const COMPOUNDS: { words: string[]; value: number }[] = [
+  // Telugu "one and a half lakh", as one word. The second spelling is what
+  // whisper returned on the real recording.
+  { words: ['లక్షన్నర', 'లక్షందర'], value: 150_000 },
+  // Tamil "one thousand five hundred", read as one phrase.
+  { words: ['ஆயிரத்து ஐந்நூறு'], value: 1_500 },
+  // Roman Tanglish forms from the pack.
+  { words: ['innooru'], value: 200 },
+  { words: ['ainooru'], value: 500 },
+];
+
+const TOLERANCE = 0.01;
+
+const push = (list: SpokenNumber[], value: number, source: string): void => {
+  if (Number.isFinite(value) && value > 0) list.push({ value, source });
+};
+
+const unitToMultiplier = (unit: string): number => {
+  if (unit === 'k') return 1_000;
+  if (unit === 'l' || unit === 'lakh') return 100_000;
+  return 10_000_000;
+};
+
+/** Digits, with "5k" / "1.5l" shorthand and Indian digit grouping. */
+const findDigits = (text: string): SpokenNumber[] => {
+  const found: SpokenNumber[] = [];
+
+  for (const match of text.matchAll(/(\d+(?:[.,]\d+)?)\s*(k|l|lakh|cr|crore)\b/gi)) {
+    const base = Number((match[1] ?? '').replace(/,/g, ''));
+    const unit = (match[2] ?? '').toLowerCase();
+    const multiplier = unitToMultiplier(unit);
+    push(found, base * multiplier, match[0]);
+  }
+
+  for (const match of text.matchAll(/\d[\d,]*\.?\d*/g)) {
+    push(found, Number(match[0].replace(/,/g, '')), match[0]);
+  }
+
+  return found;
+};
+
+/** Longest-match-first tokenisation of every known number word, in order. */
+const tokenise = (text: string): Token[] => {
+  const lower = text.toLowerCase();
+
+  // Longest word first, so "ஆயிரத்து" is not read as "ஆயிரம்" plus leftovers.
+  const lexicon: { word: string; token: Token }[] = [
+    ...SCALES.flatMap((entry) =>
+      entry.words.map((word) => ({
+        word,
+        token: { kind: 'scale' as const, value: entry.value, source: word },
+      }))
+    ),
+    ...UNITS.flatMap((entry) =>
+      entry.words.map((word) => ({
+        word,
+        token: { kind: 'unit' as const, value: entry.value, source: word },
+      }))
+    ),
+    ...FRACTIONS.flatMap((entry) =>
+      entry.words.map((word) => ({
+        word,
+        token: { kind: 'fraction' as const, value: entry.value, source: word },
+      }))
+    ),
+  ].sort((a, b) => b.word.length - a.word.length);
+
+  const tokens: Token[] = [];
+  let index = 0;
+
+  while (index < lower.length) {
+    const hit = lexicon.find((entry) => lower.startsWith(entry.word, index));
+    if (hit) {
+      tokens.push(hit.token);
+      index += hit.word.length;
+      continue;
+    }
+    index += 1;
+  }
+
+  return tokens;
+};
+
+/** Applies spoken arithmetic to the token stream. */
+const compose = (tokens: Token[]): SpokenNumber[] => {
+  const found: SpokenNumber[] = [];
+  let total = 0;
+  let current = 0;
+  /** Set by a fraction, consumed by the next scale. */
+  let fraction: number | null = null;
+  let touched = false;
+
+  const flush = (): void => {
+    if (touched) push(found, total + current, String(total + current));
+    total = 0;
+    current = 0;
+    fraction = null;
+    touched = false;
+  };
+
+  for (const token of tokens) {
+    if (token.kind === 'fraction') {
+      // A fraction only means something with a scale after it. On its own it
+      // is not an amount anyone states.
+      fraction = token.value;
+      touched = true;
+      continue;
+    }
+
+    if (token.kind === 'unit') {
+      current += token.value;
+      fraction = null;
+      touched = true;
+      continue;
+    }
+
+    // Scale. A preceding fraction replaces the implicit "one". `??` is wrong
+    // here on purpose: a zero current means "no unit was stated", which must
+    // fall through to the fraction and then to one.
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+    const base = current || fraction || 1;
+    if (token.value >= 1_000) {
+      total += base * token.value;
+      current = 0;
+    } else {
+      current = base * token.value;
+    }
+    fraction = null;
+    touched = true;
+  }
+  flush();
+
+  return found;
+};
+
+/** Every number a listener could plausibly have heard in the utterance. */
+export const spokenNumbers = (utterance: string): SpokenNumber[] => {
+  const all: SpokenNumber[] = [...findDigits(utterance)];
+
+  /**
+   * Compound words first: they are a complete amount on their own, and the
+   * text they cover must be blanked out before composition.
+   *
+   * Without this, "లక్షన్నర" (one and a half lakh) also leaves "లక్ష" visible to
+   * the composer, which then reads a bare scale as one lakh and reports both
+   * 150000 and 100000. Reporting the wrong value as heard is worse than
+   * reporting nothing, because it makes the wrong amount look supported.
+   */
+  let remaining = utterance.toLowerCase();
+  for (const { words, value } of COMPOUNDS) {
+    for (const word of words) {
+      if (remaining.includes(word)) {
+        push(all, value, word);
+        remaining = remaining.split(word).join(' ');
+      }
+    }
+  }
+
+  all.push(...compose(tokenise(remaining)));
+
+  // De-duplicate identical values so the clarification question stays short.
+  const seen = new Set<number>();
+  return all.filter((entry) => {
+    if (seen.has(entry.value)) return false;
+    seen.add(entry.value);
+    return true;
+  });
+};
+
+export type AmountSupport =
+  { supported: true; matched: SpokenNumber } | { supported: false; heard: SpokenNumber[] };
+
+/**
+ * True when the extracted amount equals a number the utterance contains.
+ *
+ * Returns the numbers it did hear when there is no match, so the guard can ask
+ * "you said 1,500, is that right?" rather than a generic "check the amount".
+ */
+export const checkAmountSupported = (amount: number, utterance: string): AmountSupport => {
+  const heard = spokenNumbers(utterance);
+
+  // No number in the utterance at all. Nothing to compare against, so this
+  // check cannot fail the extraction; the missing-amount rule owns that case.
+  if (heard.length === 0) return { supported: true, matched: { value: amount, source: '' } };
+
+  const matched = heard.find((entry) => Math.abs(entry.value - amount) <= TOLERANCE);
+  if (matched) return { supported: true, matched };
+
+  return { supported: false, heard };
+};
