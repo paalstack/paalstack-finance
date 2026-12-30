@@ -7,3 +7,7 @@ pnpm-lock.yaml
 .husky
 *.min.js
 *.min.css
+
+# Drizzle regenerates these on every `db:generate`; formatting them just
+# produces churn that the next migration overwrites.
+src/lib/db/migrations/meta

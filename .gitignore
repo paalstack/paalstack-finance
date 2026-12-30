@@ -46,3 +46,4 @@ graphify-out
 supabase/.temp/
 
 .agents
+.vercel

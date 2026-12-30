@@ -4,10 +4,10 @@ import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { assertAuthWrite } from '@/lib/actions/_shared/access';
+import { actionFailure } from '@/lib/actions/_shared/errors';
 import { db } from '@/lib/db';
 import { categories } from '@/lib/db/schema';
-import { ForbiddenError } from '@/lib/utils/error';
-import { logger } from '@/lib/utils/logger';
+import { ForbiddenError, NotFoundError } from '@/lib/utils/error';
 import { type CreateCategoryInput, createCategorySchema } from '@/lib/validations/category';
 import { type ActionResult } from '@/types';
 
@@ -34,27 +34,39 @@ export const createCategoryAction = async (
     const { userId } = await assertAuthWrite();
     const data = parsed.data;
 
-    const [category] = await db
-      .insert(categories)
-      .values({
-        userId,
-        name: data.name,
-        slug: toSlug(data.name),
-        type: data.type,
-        color: data.color,
-        icon: data.icon,
-        parentId: data.parentId ?? null,
-        isSystem: false,
-      })
-      .returning();
+    const category = await db.transaction(async (tx) => {
+      // A parent category must be the caller's own or a shared system default;
+      // otherwise a category tree could be grafted onto a stranger's rows.
+      if (data.parentId) {
+        const parent = await tx.query.categories.findFirst({
+          where: and(eq(categories.id, data.parentId), eq(categories.userId, userId)),
+        });
+        if (!parent) throw new NotFoundError('Parent category');
+      }
+
+      const [created] = await tx
+        .insert(categories)
+        .values({
+          userId,
+          name: data.name,
+          slug: toSlug(data.name),
+          type: data.type,
+          color: data.color,
+          icon: data.icon,
+          parentId: data.parentId ?? null,
+          isSystem: false,
+        })
+        .returning();
+
+      return created;
+    });
 
     if (!category) return { success: false, error: 'Failed to create category' };
 
     revalidate();
     return { success: true, data: category };
   } catch (error) {
-    logger.error('[createCategoryAction]', { error });
-    return { success: false, error: 'Failed to create category' };
+    return actionFailure(error, 'Failed to create category', 'createCategoryAction');
   }
 };
 
@@ -63,21 +75,23 @@ export const deleteCategoryAction = async (id: string): Promise<ActionResult<{ i
     const { userId } = await assertAuthWrite();
 
     const existing = await db.query.categories.findFirst({
-      where: eq(categories.id, id),
+      where: and(eq(categories.id, id), eq(categories.userId, userId)),
     });
-    if (!existing) return { success: false, error: 'Category not found' };
-    if (existing.isSystem) throw new ForbiddenError('Cannot delete system categories');
-    if (existing.userId !== userId) return { success: false, error: 'Category not found' };
+    if (!existing) {
+      // Distinguish "system category" from "not yours" without confirming the
+      // existence of another user's private category.
+      const system = await db.query.categories.findFirst({
+        where: and(eq(categories.id, id), eq(categories.isSystem, true)),
+      });
+      if (system) throw new ForbiddenError('Cannot delete system categories');
+      return { success: false, error: 'Category not found' };
+    }
 
     await db.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, userId)));
 
     revalidate();
     return { success: true, data: { id } };
   } catch (error) {
-    if (error instanceof ForbiddenError) {
-      return { success: false, error: error.message };
-    }
-    logger.error('[deleteCategoryAction]', { error });
-    return { success: false, error: 'Failed to delete category' };
+    return actionFailure(error, 'Failed to delete category', 'deleteCategoryAction');
   }
 };

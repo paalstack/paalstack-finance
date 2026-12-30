@@ -47,6 +47,6 @@ const fetchFamilyActivity = async (
 export const useFamilyActivity = (familyId: string | undefined, limit = 20) =>
   useQuery({
     queryKey: familyActivityQueryKeys.list(familyId ?? '', limit),
-    queryFn: () => fetchFamilyActivity(familyId!, limit),
+    queryFn: () => fetchFamilyActivity(familyId ?? '', limit),
     enabled: Boolean(familyId),
   });

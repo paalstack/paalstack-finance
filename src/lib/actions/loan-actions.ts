@@ -5,10 +5,11 @@ import { revalidatePath } from 'next/cache';
 
 import { assertAuthWrite } from '@/lib/actions/_shared/access';
 import { applyBalanceEffect } from '@/lib/actions/_shared/balance';
+import { actionFailure } from '@/lib/actions/_shared/errors';
+import { assertAccountWritable, resolveWriteFamilyId } from '@/lib/actions/_shared/ownership';
 import { revalidateFinanceCache } from '@/lib/ai/cache';
 import { db } from '@/lib/db';
-import { accounts, loanPayments, loans, transactions } from '@/lib/db/schema';
-import { logger } from '@/lib/utils/logger';
+import { loanPayments, loans, transactions } from '@/lib/db/schema';
 import {
   type CreateLoanInput,
   type CreateLoanPaymentInput,
@@ -37,33 +38,44 @@ export const createLoanAction = async (input: CreateLoanInput): Promise<ActionRe
     const { userId } = await assertAuthWrite(parsed.data.familyId);
     const data = parsed.data;
 
-    const [loan] = await db
-      .insert(loans)
-      .values({
-        userId,
-        familyId: data.familyId ?? null,
-        accountId: data.accountId ?? null,
-        lender: data.lender,
-        type: data.type,
-        principal: data.principal.toString(),
-        interestRate: data.interestRate.toString(),
-        emiAmount: data.emiAmount.toString(),
-        tenureMonths: data.tenureMonths,
-        startDate: data.startDate,
-        dueDate: data.dueDate,
-        remainingBalance: data.remainingBalance.toString(),
-        currency: data.currency,
-        notes: data.notes ?? null,
-      })
-      .returning();
+    const result = await db.transaction(async (tx) => {
+      // A linked account must be writable by the caller, otherwise a loan
+      // could be attached to a stranger's account and later post EMI payments
+      // against it.
+      let familyId: string | null = data.familyId ?? null;
+      if (data.accountId) {
+        const account = await assertAccountWritable(tx, userId, data.accountId);
+        familyId = resolveWriteFamilyId(account, data.familyId);
+      }
 
-    if (!loan) return { success: false, error: 'Failed to create loan' };
+      const [loan] = await tx
+        .insert(loans)
+        .values({
+          userId,
+          familyId,
+          accountId: data.accountId ?? null,
+          lender: data.lender,
+          type: data.type,
+          principal: data.principal.toString(),
+          interestRate: data.interestRate.toString(),
+          emiAmount: data.emiAmount.toString(),
+          tenureMonths: data.tenureMonths,
+          startDate: data.startDate,
+          dueDate: data.dueDate,
+          remainingBalance: data.remainingBalance.toString(),
+          currency: data.currency,
+          notes: data.notes ?? null,
+        })
+        .returning();
 
-    revalidate(userId);
-    return { success: true, data: loan };
+      if (!loan) return { success: false as const, error: 'Failed to create loan' };
+      return { success: true as const, data: loan };
+    });
+
+    if (result.success) revalidate(userId);
+    return result;
   } catch (error) {
-    logger.error('[createLoanAction]', { error });
-    return { success: false, error: 'Failed to create loan' };
+    return actionFailure(error, 'Failed to create loan', 'createLoanAction');
   }
 };
 
@@ -77,41 +89,47 @@ export const updateLoanAction = async (input: UpdateLoanInput): Promise<ActionRe
     const { userId } = await assertAuthWrite();
     const data = parsed.data;
 
-    const existing = await db.query.loans.findFirst({
-      where: and(eq(loans.id, data.id), eq(loans.userId, userId)),
+    const result = await db.transaction(async (tx) => {
+      const existing = await tx.query.loans.findFirst({
+        where: and(eq(loans.id, data.id), eq(loans.userId, userId)),
+      });
+      if (!existing) return { success: false as const, error: 'Loan not found' };
+
+      if (data.accountId !== undefined && data.accountId !== null) {
+        await assertAccountWritable(tx, userId, data.accountId);
+      }
+
+      const [updated] = await tx
+        .update(loans)
+        .set({
+          ...(data.lender !== undefined && { lender: data.lender }),
+          ...(data.type !== undefined && { type: data.type }),
+          ...(data.principal !== undefined && { principal: data.principal.toString() }),
+          ...(data.interestRate !== undefined && { interestRate: data.interestRate.toString() }),
+          ...(data.emiAmount !== undefined && { emiAmount: data.emiAmount.toString() }),
+          ...(data.tenureMonths !== undefined && { tenureMonths: data.tenureMonths }),
+          ...(data.startDate !== undefined && { startDate: data.startDate }),
+          ...(data.dueDate !== undefined && { dueDate: data.dueDate }),
+          ...(data.remainingBalance !== undefined && {
+            remainingBalance: data.remainingBalance.toString(),
+          }),
+          ...(data.currency !== undefined && { currency: data.currency }),
+          ...(data.accountId !== undefined && { accountId: data.accountId }),
+          ...(data.status !== undefined && { status: data.status }),
+          ...(data.notes !== undefined && { notes: data.notes }),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(loans.id, data.id), eq(loans.userId, userId)))
+        .returning();
+
+      if (!updated) return { success: false as const, error: 'Failed to update loan' };
+      return { success: true as const, data: updated };
     });
-    if (!existing) return { success: false, error: 'Loan not found' };
 
-    const [updated] = await db
-      .update(loans)
-      .set({
-        ...(data.lender !== undefined && { lender: data.lender }),
-        ...(data.type !== undefined && { type: data.type }),
-        ...(data.principal !== undefined && { principal: data.principal.toString() }),
-        ...(data.interestRate !== undefined && { interestRate: data.interestRate.toString() }),
-        ...(data.emiAmount !== undefined && { emiAmount: data.emiAmount.toString() }),
-        ...(data.tenureMonths !== undefined && { tenureMonths: data.tenureMonths }),
-        ...(data.startDate !== undefined && { startDate: data.startDate }),
-        ...(data.dueDate !== undefined && { dueDate: data.dueDate }),
-        ...(data.remainingBalance !== undefined && {
-          remainingBalance: data.remainingBalance.toString(),
-        }),
-        ...(data.currency !== undefined && { currency: data.currency }),
-        ...(data.accountId !== undefined && { accountId: data.accountId }),
-        ...(data.status !== undefined && { status: data.status }),
-        ...(data.notes !== undefined && { notes: data.notes }),
-        updatedAt: new Date(),
-      })
-      .where(eq(loans.id, data.id))
-      .returning();
-
-    if (!updated) return { success: false, error: 'Failed to update loan' };
-
-    revalidate(userId);
-    return { success: true, data: updated };
+    if (result.success) revalidate(userId);
+    return result;
   } catch (error) {
-    logger.error('[updateLoanAction]', { error });
-    return { success: false, error: 'Failed to update loan' };
+    return actionFailure(error, 'Failed to update loan', 'updateLoanAction');
   }
 };
 
@@ -138,16 +156,17 @@ export const createLoanPaymentAction = async (
 
       // Optionally create a linked expense transaction
       if (data.postTransaction && loan.accountId) {
-        const account = await tx.query.accounts.findFirst({
-          where: eq(accounts.id, loan.accountId),
-        });
-        if (!account) return { success: false as const, error: 'Linked account not found' };
+        // Read from the loan row, but re-checked here: an older loan may point
+        // at an account the caller can no longer write to (family membership
+        // revoked, account reassigned).
+        const account = await assertAccountWritable(tx, userId, loan.accountId);
 
         const [txRow] = await tx
           .insert(transactions)
           .values({
             userId,
-            accountId: loan.accountId,
+            familyId: loan.familyId ?? null,
+            accountId: account.id,
             type: 'expense',
             status: 'completed',
             amount: data.amount.toString(),
@@ -158,14 +177,14 @@ export const createLoanPaymentAction = async (
           })
           .returning();
 
-        if (txRow) {
-          linkedTransactionId = txRow.id;
-          await applyBalanceEffect(tx, {
-            type: 'expense',
-            amount: data.amount,
-            accountId: loan.accountId,
-          });
-        }
+        if (!txRow) return { success: false as const, error: 'Failed to post EMI transaction' };
+
+        linkedTransactionId = txRow.id;
+        await applyBalanceEffect(tx, userId, {
+          type: 'expense',
+          amount: data.amount,
+          accountId: account.id,
+        });
       }
 
       const [payment] = await tx
@@ -193,7 +212,7 @@ export const createLoanPaymentAction = async (
             remainingBalance: `${parseFloat(loan.remainingBalance) - data.principalComponent}`,
             updatedAt: new Date(),
           })
-          .where(eq(loans.id, loanId));
+          .where(and(eq(loans.id, loanId), eq(loans.userId, userId)));
       }
 
       return { success: true as const, data: payment };
@@ -202,7 +221,6 @@ export const createLoanPaymentAction = async (
     if (result.success) revalidate(userId);
     return result;
   } catch (error) {
-    logger.error('[createLoanPaymentAction]', { error });
-    return { success: false, error: 'Failed to record loan payment' };
+    return actionFailure(error, 'Failed to record loan payment', 'createLoanPaymentAction');
   }
 };
