@@ -42,7 +42,13 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
     .filter(isToolPart)
     .filter((part) => part.state !== 'output-available' && part.state !== 'output-error');
 
-  if (!text && pendingTools.length === 0) return null;
+  // A reasoning model emits `reasoning-*` parts before any text. Filtering to
+  // text only meant an assistant turn rendered as an empty bubble while the
+  // model was still thinking, which reads as "the assistant did nothing".
+  const hasReasoning = message.parts.some((part) => part.type === 'reasoning');
+  const thinking = hasReasoning && !text;
+
+  if (!text && pendingTools.length === 0 && !thinking) return null;
 
   return (
     <Box className={`flex items-start gap-2.5 ${isUser ? 'flex-row-reverse' : ''}`}>
@@ -66,6 +72,7 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
             {getToolLabel(part)}
           </TypographyMuted>
         ))}
+        {thinking && <TypographyMuted className="text-xs italic">Thinking…</TypographyMuted>}
         {text && <p className="whitespace-pre-wrap">{text}</p>}
       </Box>
     </Box>
