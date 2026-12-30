@@ -14,12 +14,14 @@ type AssistantViewProps = {
   conversations: ConversationListItem[];
   conversationId?: string;
   initialMessages?: UIMessage[];
+  aiEnabled?: boolean;
 };
 
 export const AssistantView = ({
   conversations,
   conversationId,
   initialMessages = [],
+  aiEnabled = true,
 }: AssistantViewProps) => {
   const router = useRouter();
   // A conversation row is only created lazily on the first message (see
@@ -34,6 +36,7 @@ export const AssistantView = ({
         key={draftId}
         conversationId={draftId}
         initialMessages={initialMessages}
+        aiEnabled={aiEnabled}
         onFirstMessage={conversationId ? undefined : () => router.replace(`/assistant/${draftId}`)}
       />
     </Box>

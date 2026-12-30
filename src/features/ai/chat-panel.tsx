@@ -1,7 +1,14 @@
 'use client';
 
 import { useChat } from '@ai-sdk/react';
-import { Avatar, AvatarFallback, Box, Button, Textarea } from '@paalstack/react-ui';
+import {
+  Avatar,
+  AvatarFallback,
+  Box,
+  Button,
+  Textarea,
+  TypographyMuted,
+} from '@paalstack/react-ui';
 import { DefaultChatTransport } from 'ai';
 import { useEffect, useRef, useState } from 'react';
 
@@ -16,9 +23,16 @@ type ChatPanelProps = {
   conversationId: string;
   initialMessages: UIMessage[];
   onFirstMessage?: () => void;
+  /** False when no AI provider is configured; the composer is disabled. */
+  aiEnabled?: boolean;
 };
 
-export const ChatPanel = ({ conversationId, initialMessages, onFirstMessage }: ChatPanelProps) => {
+export const ChatPanel = ({
+  conversationId,
+  initialMessages,
+  onFirstMessage,
+  aiEnabled = true,
+}: ChatPanelProps) => {
   const [input, setInput] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -40,7 +54,7 @@ export const ChatPanel = ({ conversationId, initialMessages, onFirstMessage }: C
 
   const submit = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || isBusy) return;
+    if (!trimmed || isBusy || !aiEnabled) return;
     const isFirstMessage = messages.length === 0;
     void sendMessage({ text: trimmed });
     setInput('');
@@ -103,15 +117,25 @@ export const ChatPanel = ({ conversationId, initialMessages, onFirstMessage }: C
                 submit(input);
               }
             }}
-            placeholder="Ask about your spending, budgets, or EMIs…"
+            placeholder={
+              aiEnabled
+                ? 'Ask about your spending, budgets, or EMIs…'
+                : 'The assistant is not configured on this deployment.'
+            }
             rows={1}
             className="max-h-32 flex-1 resize-none"
-            disabled={isBusy}
+            disabled={isBusy || !aiEnabled}
           />
-          <Button type="submit" disabled={isBusy || !input.trim()}>
+          <Button type="submit" disabled={isBusy || !aiEnabled || !input.trim()}>
             Send
           </Button>
         </form>
+        {!aiEnabled && (
+          <TypographyMuted className="mt-2 text-xs">
+            No AI provider is configured, so the assistant cannot answer yet. Everything else —
+            transactions, budgets, accounts, reports — works normally.
+          </TypographyMuted>
+        )}
       </Box>
     </Box>
   );
