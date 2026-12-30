@@ -16,14 +16,16 @@ import { join } from 'node:path';
 import { evalCases } from '../src/lib/voice/eval-cases';
 import { guardExtraction, type GuardDecision } from '../src/lib/voice/guard';
 import { voiceExtractionSchema } from '../src/lib/voice/schema';
+import { isSupportedLanguage } from '../src/lib/voice/scope';
 
-type Args = { artifact: string | null; dir: string };
+type Args = { artifact: string | null; dir: string; allLanguages: boolean };
 
 const parseArgs = (argv: string[]): Args => {
-  const args: Args = { artifact: null, dir: '.voice-eval' };
+  const args: Args = { artifact: null, dir: '.voice-eval', allLanguages: false };
   for (const arg of argv) {
     if (arg.startsWith('--artifact=')) args.artifact = arg.slice('--artifact='.length);
     else if (arg.startsWith('--dir=')) args.dir = arg.slice('--dir='.length);
+    else if (arg === '--all-languages') args.allLanguages = true;
   }
   return args;
 };
@@ -60,6 +62,7 @@ const main = (): void => {
   let wouldWrite = 0;
   let wouldAsk = 0;
   let wouldReject = 0;
+  let deferred = 0;
   const unsafeWrites: string[] = [];
   const wrongRejects: string[] = [];
 
@@ -68,6 +71,13 @@ const main = (): void => {
   for (const row of artifact.cases) {
     const testCase = casesById.get(row.id);
     if (!testCase) continue;
+    // Deferred languages are not in the product, so a wrong decision there is
+    // not a defect to fix today. Counted separately rather than silently
+    // dropped, so a regression would still be visible.
+    if (!args.allLanguages && !isSupportedLanguage(testCase.expected.language)) {
+      deferred += 1;
+      continue;
+    }
 
     const parsed = voiceExtractionSchema.safeParse(row.actual);
     if (!parsed.success) {
@@ -109,7 +119,9 @@ const main = (): void => {
 
   const total = artifact.cases.length;
   console.log('');
-  console.log(`cases:          ${total}`);
+  console.log(
+    `cases:          ${total - deferred}${deferred ? ` (+${deferred} deferred-language skipped)` : ''}`
+  );
   console.log(`would write:    ${wouldWrite}`);
   console.log(`would ask:      ${wouldAsk}`);
   console.log(`would reject:   ${wouldReject}`);

@@ -35,7 +35,8 @@ export type ExpectedExtraction = Omit<VoiceExtraction, 'original_transcript' | '
 
 type Prompt = {
   id: string;
-  language: 'ta' | 'en' | 'hi' | 'te' | 'mixed';
+  /** Scope is Tamil and English, with Tanglish as the code-switched case. */
+  language: 'ta' | 'en' | 'mixed';
   condition: Condition;
   /** Read this aloud, exactly. */
   say: string;
@@ -60,14 +61,19 @@ const base: Omit<ExpectedExtraction, 'amount'> = {
 };
 
 /**
- * 48 prompts: 12 per language family, spread across four noise conditions.
+ * 40 prompts: 10 per noise condition, split English / Tamil / Tanglish.
  *
- * Conditions matter more than they look. A model that scores 98% on quiet
- * speech and 78% on a moving scooter is a 78% product, because people record
- * expenses while walking to the car.
+ * Scope is Tamil and English only, on the owner's instruction of 2026-12-30.
+ * Hindi and Telugu were dropped from the pack rather than translated badly: he
+ * does not speak them, so he cannot record them, and a pack he cannot record is
+ * a pack that never produces a number.
+ *
+ * Ten per condition rather than fifteen, because a batch has to fit in one
+ * voice memo that gets transcribed inside a tool call. A batch that cannot be
+ * finished is worse than a smaller batch that can.
  */
 const prompts: Prompt[] = [
-  // ---------------------------------------------------------------- English
+  // ================================================================ quiet
   {
     id: 'r-en-01',
     language: 'en',
@@ -85,99 +91,17 @@ const prompts: Prompt[] = [
   {
     id: 'r-en-03',
     language: 'en',
-    condition: 'street',
-    say: 'I paid 1,200 rupees for the electricity bill.',
-    expected: { ...base, amount: 1200, item: 'electricity bill', category: 'Bills' },
-  },
-  {
-    id: 'r-en-04',
-    language: 'en',
-    condition: 'street',
-    say: 'I spent 250 rupees on tea and snacks.',
-    expected: { ...base, amount: 250, item: 'tea and snacks', category: 'Food' },
-  },
-  {
-    id: 'r-en-05',
-    language: 'en',
-    condition: 'vehicle',
-    say: 'Paid 450 at Saravana Stores for vegetables.',
-    expected: {
-      ...base,
-      amount: 450,
-      merchant: 'Saravana Stores',
-      item: 'vegetables',
-      category: 'Groceries',
-    },
-  },
-  {
-    id: 'r-en-06',
-    language: 'en',
-    condition: 'vehicle',
-    say: 'Gave 50 rupees cash to the auto driver.',
-    expected: {
-      ...base,
-      amount: 50,
-      item: 'auto fare',
-      payment_method: 'cash',
-      category: 'Transport',
-    },
-  },
-  {
-    id: 'r-en-07',
-    language: 'en',
-    condition: 'indoor-tv',
-    say: 'I received 50,000 rupees as salary.',
-    expected: { ...base, type: 'income', amount: 50000, item: 'salary', category: 'Salary' },
-  },
-  {
-    id: 'r-en-08',
-    language: 'en',
-    condition: 'indoor-tv',
-    say: 'I spent 1,500 rupees on dinner yesterday.',
-    expected: {
-      ...base,
-      amount: 1500,
-      date: '2026-12-29',
-      item: 'dinner',
-      category: 'Food',
-    },
-  },
-  {
-    id: 'r-en-09',
-    language: 'en',
     condition: 'quiet',
     say: 'Spent 5k on flight tickets.',
     expected: { ...base, amount: 5000, item: 'flight tickets', category: 'Travel' },
   },
   {
-    id: 'r-en-10',
+    id: 'r-en-04',
     language: 'en',
-    condition: 'street',
-    say: 'HDFC home loan EMI 22,000 debited.',
-    expected: {
-      ...base,
-      amount: 22000,
-      merchant: 'HDFC',
-      item: 'home loan EMI',
-      category: 'EMI',
-    },
+    condition: 'quiet',
+    say: 'I received 50,000 rupees as salary.',
+    expected: { ...base, type: 'income', amount: 50000, item: 'salary', category: 'Salary' },
   },
-  {
-    id: 'r-en-11',
-    language: 'en',
-    condition: 'vehicle',
-    say: 'I paid 20 dollars for coffee.',
-    expected: { ...base, amount: 20, currency: 'USD', item: 'coffee', category: 'Food' },
-  },
-  {
-    id: 'r-en-12',
-    language: 'en',
-    condition: 'indoor-tv',
-    say: 'Spent 12,000 rupees on baby diapers.',
-    expected: { ...base, amount: 12000, item: 'baby diapers', category: 'Baby' },
-  },
-
-  // ------------------------------------------------------------------ Tamil
   {
     id: 'r-ta-01',
     language: 'ta',
@@ -202,9 +126,66 @@ const prompts: Prompt[] = [
   {
     id: 'r-ta-03',
     language: 'ta',
-    condition: 'street',
+    condition: 'quiet',
     say: 'ஆயிரத்து ஐந்நூறு ரூபாய் மளிகைக்கு செலவு',
     expected: { ...base, language: 'ta', amount: 1500, item: 'groceries', category: 'Groceries' },
+  },
+  {
+    id: 'r-tan-01',
+    language: 'mixed',
+    condition: 'quiet',
+    say: 'Naan innikku petrol poda 200 ruba kuduthen',
+    expected: { ...base, language: 'mixed', amount: 200, item: 'petrol', category: 'Transport' },
+  },
+  {
+    id: 'r-tan-02',
+    language: 'mixed',
+    condition: 'quiet',
+    say: 'Medicine ku 350 ruba spent pannen',
+    expected: { ...base, language: 'mixed', amount: 350, item: 'medicine', category: 'Medical' },
+  },
+  {
+    id: 'r-tan-03',
+    language: 'mixed',
+    condition: 'quiet',
+    say: 'Salary 45000 ruba vandhathu',
+    expected: {
+      ...base,
+      language: 'mixed',
+      type: 'income',
+      amount: 45000,
+      item: 'salary',
+      category: 'Salary',
+    },
+  },
+
+  // =============================================================== street
+  {
+    id: 'r-en-05',
+    language: 'en',
+    condition: 'street',
+    say: 'I paid 1,200 rupees for the electricity bill.',
+    expected: { ...base, amount: 1200, item: 'electricity bill', category: 'Bills' },
+  },
+  {
+    id: 'r-en-06',
+    language: 'en',
+    condition: 'street',
+    say: 'I spent 250 rupees on tea and snacks.',
+    expected: { ...base, amount: 250, item: 'tea and snacks', category: 'Food' },
+  },
+  {
+    id: 'r-en-07',
+    language: 'en',
+    condition: 'street',
+    say: 'HDFC home loan EMI 22,000 debited.',
+    expected: {
+      ...base,
+      amount: 22000,
+      merchant: 'HDFC',
+      item: 'home loan EMI',
+      category: 'EMI',
+    },
   },
   {
     id: 'r-ta-04',
@@ -216,83 +197,26 @@ const prompts: Prompt[] = [
   {
     id: 'r-ta-05',
     language: 'ta',
-    condition: 'vehicle',
-    say: 'நூறு ரூபாய் பால் வாங்கினேன்',
-    expected: { ...base, language: 'ta', amount: 100, item: 'milk', category: 'Groceries' },
-  },
-  {
-    id: 'r-ta-06',
-    language: 'ta',
-    condition: 'vehicle',
-    say: 'ஐம்பது ரூபாய் ஆட்டோக்கு குடுத்தேன்',
-    expected: {
-      ...base,
-      language: 'ta',
-      amount: 50,
-      item: 'auto fare',
-      category: 'Transport',
-    },
-  },
-  {
-    id: 'r-ta-07',
-    language: 'ta',
-    condition: 'indoor-tv',
-    say: 'என் சம்பளம் ஐம்பதாயிரம் ரூபாய் வந்தது',
-    expected: {
-      ...base,
-      language: 'ta',
-      type: 'income',
-      amount: 50000,
-      item: 'salary',
-      category: 'Salary',
-    },
-  },
-  {
-    id: 'r-ta-08',
-    language: 'ta',
-    condition: 'indoor-tv',
-    say: 'ஆயிரம் ரூபாய் மருந்து வாங்கினேன்',
-    expected: { ...base, language: 'ta', amount: 1000, item: 'medicine', category: 'Medical' },
-  },
-  {
-    id: 'r-ta-09',
-    language: 'ta',
-    condition: 'quiet',
-    say: 'இருபத்தைந்தாயிரம் ரூபாய் குழந்தை பிறந்த செலவு',
-    expected: { ...base, language: 'ta', amount: 25000, item: 'baby expenses', category: 'Baby' },
-  },
-  {
-    id: 'r-ta-10',
-    language: 'ta',
     condition: 'street',
     say: 'எண்ணூறு ரூபாய் மின்சார பில் கட்டினேன்',
     expected: { ...base, language: 'ta', amount: 800, item: 'electricity bill', category: 'Bills' },
   },
   {
-    id: 'r-ta-11',
+    id: 'r-ta-06',
     language: 'ta',
-    condition: 'vehicle',
-    say: 'ஆயிரத்து இருநூறு ரூபாய் பஸ் டிக்கெட்',
-    expected: { ...base, language: 'ta', amount: 1200, item: 'bus ticket', category: 'Travel' },
+    condition: 'street',
+    say: 'ஆயிரம் ரூபாய் மருந்து வாங்கினேன்',
+    expected: { ...base, language: 'ta', amount: 1000, item: 'medicine', category: 'Medical' },
   },
   {
-    id: 'r-ta-12',
+    id: 'r-ta-13',
     language: 'ta',
-    condition: 'indoor-tv',
-    say: 'அம்மாவுக்கு மூவாயிரம் ரூபாய் அனுப்பினேன்',
-    expected: { ...base, language: 'ta', amount: 3000, merchant: 'Amma', category: 'Others' },
-  },
-
-  // --------------------------------------------------------------- Tanglish
-  {
-    id: 'r-tan-01',
-    language: 'mixed',
-    condition: 'quiet',
-    say: 'Naan innikku petrol poda 200 ruba kuduthen',
-    expected: { ...base, language: 'mixed', amount: 200, item: 'petrol', category: 'Transport' },
+    condition: 'street',
+    say: 'ஐந்நூறு ரூபாய் காய்கறி வாங்கினேன்',
+    expected: { ...base, language: 'ta', amount: 500, item: 'vegetables', category: 'Groceries' },
   },
   {
-    id: 'r-tan-02',
+    id: 'r-tan-04',
     language: 'mixed',
     condition: 'street',
     say: 'Yesterday dinner ku 1500 ruba spend pannen',
@@ -306,44 +230,16 @@ const prompts: Prompt[] = [
     },
   },
   {
-    id: 'r-tan-03',
+    id: 'r-tan-05',
     language: 'mixed',
     condition: 'street',
     say: 'Groceries ku 800 ruba selavu aachu',
     expected: { ...base, language: 'mixed', amount: 800, item: 'groceries', category: 'Groceries' },
   },
   {
-    id: 'r-tan-04',
-    language: 'mixed',
-    condition: 'vehicle',
-    say: 'Auto ku 60 ruba kuduthen',
-    expected: { ...base, language: 'mixed', amount: 60, item: 'auto fare', category: 'Transport' },
-  },
-  {
-    id: 'r-tan-05',
-    language: 'mixed',
-    condition: 'vehicle',
-    say: 'Amma ku 3000 ruba anuppunen',
-    expected: { ...base, language: 'mixed', amount: 3000, merchant: 'Amma', category: 'Others' },
-  },
-  {
     id: 'r-tan-06',
     language: 'mixed',
-    condition: 'indoor-tv',
-    say: 'Salary 45000 ruba vandhathu',
-    expected: {
-      ...base,
-      language: 'mixed',
-      type: 'income',
-      amount: 45000,
-      item: 'salary',
-      category: 'Salary',
-    },
-  },
-  {
-    id: 'r-tan-07',
-    language: 'mixed',
-    condition: 'indoor-tv',
+    condition: 'street',
     say: 'Electricity bill ku 1100 ruba pay pannen',
     expected: {
       ...base,
@@ -353,26 +249,172 @@ const prompts: Prompt[] = [
       category: 'Bills',
     },
   },
+
+  // ============================================================== vehicle
+  {
+    id: 'r-en-08',
+    language: 'en',
+    condition: 'vehicle',
+    say: 'Paid 450 at Saravana Stores for vegetables.',
+    expected: {
+      ...base,
+      amount: 450,
+      merchant: 'Saravana Stores',
+      item: 'vegetables',
+      category: 'Groceries',
+    },
+  },
+  {
+    id: 'r-en-09',
+    language: 'en',
+    condition: 'vehicle',
+    say: 'Gave 50 rupees cash to the auto driver.',
+    expected: {
+      ...base,
+      amount: 50,
+      item: 'auto fare',
+      payment_method: 'cash',
+      category: 'Transport',
+    },
+  },
+  {
+    id: 'r-en-10',
+    language: 'en',
+    condition: 'vehicle',
+    say: 'Spent 12,000 rupees on baby diapers.',
+    expected: { ...base, amount: 12000, item: 'baby diapers', category: 'Baby' },
+  },
+  {
+    id: 'r-en-14',
+    language: 'en',
+    condition: 'vehicle',
+    say: 'I paid 1,200 rupees for petrol.',
+    expected: { ...base, amount: 1200, item: 'petrol', category: 'Transport' },
+  },
+  {
+    id: 'r-ta-07',
+    language: 'ta',
+    condition: 'vehicle',
+    say: 'நூறு ரூபாய் பால் வாங்கினேன்',
+    expected: { ...base, language: 'ta', amount: 100, item: 'milk', category: 'Groceries' },
+  },
+  {
+    id: 'r-ta-08',
+    language: 'ta',
+    condition: 'vehicle',
+    say: 'ஐம்பது ரூபாய் ஆட்டோக்கு குடுத்தேன்',
+    expected: {
+      ...base,
+      language: 'ta',
+      amount: 50,
+      item: 'auto fare',
+      category: 'Transport',
+    },
+  },
+  {
+    id: 'r-ta-09',
+    language: 'ta',
+    condition: 'vehicle',
+    say: 'ஆயிரத்து இருநூறு ரூபாய் பஸ் டிக்கெட்',
+    expected: { ...base, language: 'ta', amount: 1200, item: 'bus ticket', category: 'Travel' },
+  },
+  {
+    id: 'r-tan-07',
+    language: 'mixed',
+    condition: 'vehicle',
+    say: 'Auto ku 60 ruba kuduthen',
+    expected: { ...base, language: 'mixed', amount: 60, item: 'auto fare', category: 'Transport' },
+  },
   {
     id: 'r-tan-08',
-    language: 'mixed',
-    condition: 'quiet',
-    say: 'Medicine ku 350 ruba spent pannen',
-    expected: { ...base, language: 'mixed', amount: 350, item: 'medicine', category: 'Medical' },
-  },
-  {
-    id: 'r-tan-09',
-    language: 'mixed',
-    condition: 'street',
-    say: 'Diapers ku 900 ruba selavu',
-    expected: { ...base, language: 'mixed', amount: 900, item: 'diapers', category: 'Baby' },
-  },
-  {
-    id: 'r-tan-10',
     language: 'mixed',
     condition: 'vehicle',
     say: 'Petrol 250 ruba poten',
     expected: { ...base, language: 'mixed', amount: 250, item: 'petrol', category: 'Transport' },
+  },
+  {
+    id: 'r-tan-09',
+    language: 'mixed',
+    condition: 'vehicle',
+    say: 'Diapers ku 900 ruba selavu',
+    expected: { ...base, language: 'mixed', amount: 900, item: 'diapers', category: 'Baby' },
+  },
+
+  // ============================================================ indoor-tv
+  {
+    id: 'r-en-11',
+    language: 'en',
+    condition: 'indoor-tv',
+    say: 'I spent 1,500 rupees on dinner yesterday.',
+    expected: {
+      ...base,
+      amount: 1500,
+      date: '2026-12-29',
+      item: 'dinner',
+      category: 'Food',
+    },
+  },
+  {
+    id: 'r-en-12',
+    language: 'en',
+    condition: 'indoor-tv',
+    say: 'I paid 20 dollars for coffee.',
+    expected: { ...base, amount: 20, currency: 'USD', item: 'coffee', category: 'Food' },
+  },
+  {
+    id: 'r-en-13',
+    language: 'en',
+    condition: 'indoor-tv',
+    say: 'Two thousand five hundred rupees for rent.',
+    expected: { ...base, amount: 2500, item: 'rent', category: 'Others' },
+  },
+  {
+    id: 'r-ta-10',
+    language: 'ta',
+    condition: 'indoor-tv',
+    say: 'என் சம்பளம் ஐம்பதாயிரம் ரூபாய் வந்தது',
+    expected: {
+      ...base,
+      language: 'ta',
+      type: 'income',
+      amount: 50000,
+      item: 'salary',
+      category: 'Salary',
+    },
+  },
+  {
+    id: 'r-ta-11',
+    language: 'ta',
+    condition: 'indoor-tv',
+    say: 'இருபத்தைந்தாயிரம் ரூபாய் குழந்தை பிறந்த செலவு',
+    expected: { ...base, language: 'ta', amount: 25000, item: 'baby expenses', category: 'Baby' },
+  },
+  {
+    id: 'r-ta-12',
+    language: 'ta',
+    condition: 'indoor-tv',
+    say: 'அம்மாவுக்கு மூவாயிரம் ரூபாய் அனுப்பினேன்',
+    expected: { ...base, language: 'ta', amount: 3000, merchant: 'Amma', category: 'Others' },
+  },
+  {
+    id: 'r-en-15',
+    language: 'en',
+    condition: 'indoor-tv',
+    say: 'I got 5,000 rupees from Ramesh.',
+    expected: {
+      ...base,
+      type: 'income',
+      amount: 5000,
+      merchant: 'Ramesh',
+      category: 'Others',
+    },
+  },
+  {
+    id: 'r-tan-10',
+    language: 'mixed',
+    condition: 'indoor-tv',
+    say: 'Amma ku 3000 ruba anuppunen',
+    expected: { ...base, language: 'mixed', amount: 3000, merchant: 'Amma', category: 'Others' },
   },
   {
     id: 'r-tan-11',
@@ -391,243 +433,22 @@ const prompts: Prompt[] = [
   {
     id: 'r-tan-12',
     language: 'mixed',
-    condition: 'quiet',
+    condition: 'indoor-tv',
     say: 'Lunch ku 180 ruba',
     expected: { ...base, language: 'mixed', amount: 180, item: 'lunch', category: 'Food' },
-  },
-
-  // ----------------------------------------------------------------- Hindi
-  {
-    id: 'r-hi-01',
-    language: 'hi',
-    condition: 'quiet',
-    say: 'मैंने कल 300 रुपये में सब्ज़ी खरीदी',
-    expected: {
-      ...base,
-      language: 'hi',
-      amount: 300,
-      date: '2026-12-29',
-      item: 'vegetables',
-      category: 'Groceries',
-    },
-  },
-  {
-    id: 'r-hi-02',
-    language: 'hi',
-    condition: 'street',
-    say: 'पेट्रोल के लिए दो सौ रुपये दिए',
-    expected: { ...base, language: 'hi', amount: 200, item: 'petrol', category: 'Transport' },
-  },
-  {
-    id: 'r-hi-03',
-    language: 'hi',
-    condition: 'street',
-    say: 'बिजली का बिल एक हज़ार दो सौ रुपये',
-    expected: {
-      ...base,
-      language: 'hi',
-      amount: 1200,
-      item: 'electricity bill',
-      category: 'Bills',
-    },
-  },
-  {
-    id: 'r-hi-04',
-    language: 'hi',
-    condition: 'vehicle',
-    say: 'ऑटो को पचास रुपये दिए',
-    expected: { ...base, language: 'hi', amount: 50, item: 'auto fare', category: 'Transport' },
-  },
-  {
-    id: 'r-hi-05',
-    language: 'hi',
-    condition: 'vehicle',
-    say: 'दूध के लिए साठ रुपये',
-    expected: { ...base, language: 'hi', amount: 60, item: 'milk', category: 'Groceries' },
-  },
-  {
-    id: 'r-hi-06',
-    language: 'hi',
-    condition: 'indoor-tv',
-    say: 'मुझे पचास हज़ार रुपये सैलरी मिली',
-    expected: {
-      ...base,
-      language: 'hi',
-      type: 'income',
-      amount: 50000,
-      item: 'salary',
-      category: 'Salary',
-    },
-  },
-  {
-    id: 'r-hi-07',
-    language: 'hi',
-    condition: 'indoor-tv',
-    say: 'दवा के लिए आठ सौ रुपये खर्च हुए',
-    expected: { ...base, language: 'hi', amount: 800, item: 'medicine', category: 'Medical' },
-  },
-  {
-    id: 'r-hi-08',
-    language: 'hi',
-    condition: 'quiet',
-    say: 'डेढ़ हज़ार रुपये का डिनर',
-    expected: { ...base, language: 'hi', amount: 1500, item: 'dinner', category: 'Food' },
-  },
-  {
-    id: 'r-hi-09',
-    language: 'hi',
-    condition: 'street',
-    say: 'बच्चे के डायपर पाँच सौ रुपये',
-    expected: { ...base, language: 'hi', amount: 500, item: 'diapers', category: 'Baby' },
-  },
-  {
-    id: 'r-hi-10',
-    language: 'hi',
-    condition: 'vehicle',
-    say: 'किराए के लिए दस हज़ार रुपये दिए',
-    expected: { ...base, language: 'hi', amount: 10000, item: 'rent', category: 'Others' },
-  },
-  {
-    id: 'r-hi-11',
-    language: 'hi',
-    condition: 'indoor-tv',
-    say: 'मम्मी को तीन हज़ार रुपये भेजे',
-    expected: { ...base, language: 'hi', amount: 3000, merchant: 'Mummy', category: 'Others' },
-  },
-  {
-    id: 'r-hi-12',
-    language: 'hi',
-    condition: 'quiet',
-    say: 'एक लाख पचास हज़ार रुपये की सैलरी',
-    expected: {
-      ...base,
-      language: 'hi',
-      type: 'income',
-      amount: 150000,
-      item: 'salary',
-      category: 'Salary',
-    },
-  },
-
-  // ---------------------------------------------------------------- Telugu
-  {
-    id: 'r-te-01',
-    language: 'te',
-    condition: 'quiet',
-    say: 'నిన్న పాలు కొన్నాను నూరు రూపాయలు',
-    expected: {
-      ...base,
-      language: 'te',
-      amount: 100,
-      date: '2026-12-29',
-      item: 'milk',
-      category: 'Groceries',
-    },
-  },
-  {
-    id: 'r-te-02',
-    language: 'te',
-    condition: 'street',
-    say: 'పెట్రోల్ కి రెండు వందల రూపాయలు ఇచ్చాను',
-    expected: { ...base, language: 'te', amount: 200, item: 'petrol', category: 'Transport' },
-  },
-  {
-    id: 'r-te-03',
-    language: 'te',
-    condition: 'street',
-    say: 'కూరగాయలు ఐదు వందల రూపాయలు',
-    expected: { ...base, language: 'te', amount: 500, item: 'vegetables', category: 'Groceries' },
-  },
-  {
-    id: 'r-te-04',
-    language: 'te',
-    condition: 'vehicle',
-    say: 'ఆటో కి యాభై రూపాయలు చెల్లించాను',
-    expected: { ...base, language: 'te', amount: 50, item: 'auto fare', category: 'Transport' },
-  },
-  {
-    id: 'r-te-05',
-    language: 'te',
-    condition: 'vehicle',
-    say: 'కరెంట్ బిల్లు వెయ్యి రెండు వందల రూపాయలు',
-    expected: {
-      ...base,
-      language: 'te',
-      amount: 1200,
-      item: 'electricity bill',
-      category: 'Bills',
-    },
-  },
-  {
-    id: 'r-te-06',
-    language: 'te',
-    condition: 'indoor-tv',
-    say: 'నాకు యాభై వేల రూపాయల జీతం వచ్చింది',
-    expected: {
-      ...base,
-      language: 'te',
-      type: 'income',
-      amount: 50000,
-      item: 'salary',
-      category: 'Salary',
-    },
-  },
-  {
-    id: 'r-te-07',
-    language: 'te',
-    condition: 'indoor-tv',
-    say: 'మందులకు ఎనిమిది వందల రూపాయలు',
-    expected: { ...base, language: 'te', amount: 800, item: 'medicine', category: 'Medical' },
-  },
-  {
-    id: 'r-te-08',
-    language: 'te',
-    condition: 'quiet',
-    say: 'భోజనానికి వెయ్యి ఐదు వందల రూపాయలు',
-    expected: { ...base, language: 'te', amount: 1500, item: 'dinner', category: 'Food' },
-  },
-  {
-    id: 'r-te-09',
-    language: 'te',
-    condition: 'street',
-    say: 'పిల్లల డైపర్లకు తొమ్మిది వందల రూపాయలు',
-    expected: { ...base, language: 'te', amount: 900, item: 'diapers', category: 'Baby' },
-  },
-  {
-    id: 'r-te-10',
-    language: 'te',
-    condition: 'vehicle',
-    say: 'అద్దెకు పది వేల రూపాయలు ఇచ్చాను',
-    expected: { ...base, language: 'te', amount: 10000, item: 'rent', category: 'Others' },
-  },
-  {
-    id: 'r-te-11',
-    language: 'te',
-    condition: 'indoor-tv',
-    say: 'అమ్మకు మూడు వేల రూపాయలు పంపాను',
-    expected: { ...base, language: 'te', amount: 3000, merchant: 'Amma', category: 'Others' },
-  },
-  {
-    id: 'r-te-12',
-    language: 'te',
-    condition: 'quiet',
-    say: 'జీతం లక్షన్నర రూపాయలు',
-    expected: {
-      ...base,
-      language: 'te',
-      type: 'income',
-      amount: 150000,
-      item: 'salary',
-      category: 'Salary',
-    },
   },
 ];
 
 const buildReadme = (count: number): string => `# Voice recording pack
 
-${count} lines, spread across five language families and four noise conditions.
-Read them out loud, one file per line, and the accuracy number stops being a
+${count} lines, ten per noise condition, in English, Tamil and Tanglish. Read
+them out loud, one memo per condition, and the accuracy number stops being a
 guess.
+
+Scope is Tamil and English, decided 2026-12-30. Hindi and Telugu were removed
+from the pack rather than left in untested: a line the owner cannot read aloud
+produces no data, and a blank row in a scoring table looks like a failure when
+it is only an absence.
 
 ## Why the lines are pre-written
 
@@ -640,10 +461,11 @@ the recogniser heard.
 
 1. Read \`prompts.json\`. Each entry has \`say\` — the exact line — and
    \`condition\` — where to be when you say it.
-2. Record one file per prompt into \`audio/\`, named \`<id>.wav\` or \`<id>.m4a\`.
-   \`r-ta-03.wav\`, not \`recording 3.wav\`.
-3. Phone voice memo is fine. Don't clean it up, don't re-record a stumble —
-   stumbles are the point.
+2. Record one memo per condition, ten lines, with a two-second pause between
+   each line. Phone voice memo is fine.
+3. Don't clean it up, don't re-record a stumble — stumbles are the point.
+4. Hand the memo over as-is. The splitter finds the line boundaries from word
+   timestamps, so you do not name or cut anything yourself.
 
 Conditions, and why each one earns its place:
 
@@ -679,13 +501,19 @@ pnpm voice:record-eval
 
 Two numbers come back, and they must stay separate:
 
-- **extraction accuracy** — the model given the correct transcript. This is
-  what you can measure today.
-- **ASR accuracy** — whether the speech was heard correctly at all. Needs a
-  speech-to-text provider wired in, which is not built yet.
+- **recognition WER** — did the machine hear the right words. Measured with
+  faster-whisper large-v3 running locally, so it is the same recogniser every
+  time you re-run it.
+- **extraction accuracy** — given what was heard, did the extractor get the
+  transaction right.
 
 Do not merge them. A single "voice accuracy" figure tells you nothing about
 whether to fix the recogniser or the extractor.
+
+Word error rate understates one specific failure: a number heard as a different
+number is one word wrong and a wrong balance. Every run also reports how many
+files kept every number intact, and the guard refuses to write an amount the
+utterance does not support.
 `;
 
 const main = (): void => {

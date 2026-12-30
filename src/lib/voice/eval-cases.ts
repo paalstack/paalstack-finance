@@ -23,6 +23,13 @@ import type { VoiceEvalCase } from './scorer';
  * Categories are the seeded system set: Food, Groceries, Bills, Transport,
  * Baby, Shopping, Health, EMI, Others, Insurance, Medical, Travel, Salary,
  * Freelance, Business, Other.
+ *
+ * SCOPE, decided 2026-12-30 on the owner's instruction: Tamil and English only,
+ * with Tanglish counted as in scope because that is how Tamil speakers actually
+ * talk about money. The `hi-` and `te-` cases are kept, and kept passing, but
+ * they are excluded from the headline by `scope.ts`. They cost nothing and they
+ * protect the prompt for the day the scope widens; a number measured on a
+ * language the owner cannot speak is not a number he can act on.
  */
 
 const REF = '2026-12-30';

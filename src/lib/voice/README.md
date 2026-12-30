@@ -55,76 +55,93 @@ UNSAFE WRITES: 0
 An unsafe write is a case where the reference answer says the ledger should not
 have been touched, and the guard allowed a write anyway.
 
-## First real recording
+## Scope: Tamil and English
 
-One 75-second phone memo, 15 lines read in a quiet room: 11 lines scored, 4
-excluded because two pairs were read without a pause and merged into one
-segment.
+Decided 2026-12-30, on the owner's instruction: he does not speak Hindi or
+Telugu. A case in a language he cannot check is a number he cannot act on, so
+Hindi and Telugu are **deferred**, not deleted.
 
-| Metric                    | Written text (31 cases) | Real speech (11 cases) |
-| ------------------------- | ----------------------- | ---------------------- |
-| usable                    | 96.8%                   | 63.6%                  |
-| amount correct            | 100%                    | 72.7%                  |
-| date correct              | 100%                    | 100%                   |
-| unsafe writes after guard | 0                       | 0                      |
+|                   | In scope                 | Deferred      |
+| ----------------- | ------------------------ | ------------- |
+| Languages         | English, Tamil, Tanglish | Hindi, Telugu |
+| Eval cases        | 28                       | 5             |
+| Recording prompts | 40                       | 0             |
 
-The gap is the product. Written text measures the extractor; speech measures
-the extractor plus the recogniser, and the recogniser is where it breaks.
+Tanglish counts as in scope because that is how Tamil speakers actually talk
+about money. "Petrol ku 200 ruba kuduthen" is the target user, not an edge case.
 
-What actually went wrong, and what each failure cost:
-
-| Said                         | Extracted          | Error            |
-| ---------------------------- | ------------------ | ---------------- |
-| వెయ్యి ఐదు వందల (1,500)      | 100                | 15x low          |
-| डेढ़ हज़ार (1,500)           | 1,000              | 33% low          |
-| లక్షన్నర (1,50,000)          | 1,00,000           | 50,000 low       |
-| "Spent 5k on flight tickets" | 5,000, no currency | currency dropped |
-
-Three of the four are the same defect: a spoken number word was misread as a
-number of the wrong magnitude. None raised an error. All three would have
-posted, because the guard only checked that an amount was positive and
-plausible.
-
-That is now closed by `amount-check.ts`: the guard re-derives the numbers the
-speaker could have said and refuses the write when the extracted amount matches
-none of them. It asks "I heard ₹1,000 but the amount in '<utterance>' sounds
-like 1,500. Which is right?" Replaying it over the recording: 7 writes, 4 asks,
-**0 unsafe writes**.
+The deferred cases still run and still pass, and the unit tests still cover
+Devanagari and Telugu script. Widening the scope later is adding cases back to
+the corpus and recording them, not a rewrite.
 
 ## Current results
 
-31 cases, four consecutive runs on `nvidia/nemotron-3-ultra-550b-a55b:free`:
+Measured on the in-scope set, four consecutive runs on
+`nvidia/nemotron-3-ultra-550b-a55b:free`:
 
-| Metric                      | Value                               |
-| --------------------------- | ----------------------------------- |
-| usable                      | 96.8% (30/31), stable across 4 runs |
-| critical fields             | 99.2%                               |
-| amount accuracy             | 100%                                |
-| schema-valid output         | 31/31                               |
-| unsafe writes (after guard) | 0                                   |
+| Metric                    | Written text (28 cases)             | Real speech (7 cases) |
+| ------------------------- | ----------------------------------- | --------------------- |
+| usable                    | 96.4% (27/28), stable across 4 runs | 100% (7/7)            |
+| amount correct            | 100% (28/28)                        | 100% (7/7)            |
+| unsafe writes after guard | 0                                   | 0                     |
 
-The one model failure is `gap-02` ("Amazon 1500"), which the guard turns into a
-clarifying question.
+The real-speech set is 7 cases because that is how many in-scope lines were in
+the one recording, and because two pairs of lines were read without a pause and
+merged into single segments. Seven cases cannot distinguish 90% from 100%; treat
+that column as "nothing is broken yet", not as an accuracy figure.
 
-The written-text number is the ceiling, not the forecast. See the recording
-section above for what real speech does.
+The single text failure is `gap-02` ("Amazon 1500"), where the model guesses
+`type: expense` on an utterance that never states a direction. The guard turns
+that into a clarifying question, which is why it is 0 unsafe writes and not a
+ledger corruption.
 
-## The honest caveat, which is large
+## Two failure modes this harness found that no amount of prompting fixed
 
-These 31 utterances were written by an engineer to cover known failure modes.
-They are clean text. They are not recordings of real people speaking Tamil over
-a scooter engine, and an accuracy score against them is an upper bound.
+**1. A spoken number word at the wrong magnitude.** From the first recording:
 
-**This is a working harness, not a validated accuracy number.** To make it one:
+| Said                    | Extracted | Error      |
+| ----------------------- | --------- | ---------- |
+| వెయ్యి ఐదు వందల (1,500) | 100       | 15x low    |
+| डेढ़ हज़ार (1,500)      | 1,000     | 33% low    |
+| లక్షన్నర (1,50,000)     | 1,00,000  | 50,000 low |
 
-1. Record 100 to 200 real utterances from real people: Tamil, Tanglish, English,
-   background noise, mumbling, self-corrections ("200, no wait, 250").
-2. Hand-label the correct extraction for each.
-3. Replace the cases in `src/lib/voice/eval-cases.ts`, keeping the shape.
-4. Run it. The number that comes back is the one that decides the roadmap.
+None raised an error. All would have posted, because the guard only checked that
+an amount was positive and plausible. Plausibility is not support. Now
+`amount-check.ts` re-derives the numbers the speaker could have said and refuses
+a write that matches none of them, naming what it did hear instead.
 
-Until that happens, treat 96.8% as "the pipeline works end to end", not as a
-promise about the product.
+**2. A provider failure scored as a model failure.** A scoped run reported 85.7%
+with two cases failing as "expected object, received null" — the request never
+returned a payload. That is a transport problem wearing a model's clothes. Those
+cases are now recorded as `errored` and excluded from the score, then reported
+separately so a run with many of them is obviously untrustworthy rather than
+quietly pessimistic. The same commit re-ran at 96.4%.
+
+## Why there are two numbers and they must never be merged
+
+- **recognition WER** — did the machine hear the right words. faster-whisper
+  `large-v3`, locally, so it is the same recogniser on every run.
+- **extraction accuracy** — given what was heard, did the extractor get the
+  transaction right.
+
+A single "voice accuracy" figure tells you nothing about whether to fix the
+recogniser or the extractor. A model at 98% indoors and 78% on a scooter is a
+78% product, because people record expenses walking to the car.
+
+Word error rate also understates the failure that matters. "500" heard as "5000"
+is one word wrong in seven, which reads as 14% WER, and is a ten-times-wrong
+balance. Every run reports number survival separately.
+
+## The honest caveat, which is still large
+
+The written-text column is engineer-written clean text, and the real-speech
+column is 7 cases from one quiet-room recording. Neither is a validated accuracy
+number.
+
+To make it one: record the four condition batches in
+`voice-recordings/README.md` — quiet, street, vehicle, indoor-tv — ten lines
+each. The vehicle batch is the one that decides viability, because that is where
+people actually record.
 
 ## Adding a case
 

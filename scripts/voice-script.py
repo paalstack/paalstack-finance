@@ -35,8 +35,10 @@ def main() -> int:
         print(f"no prompts with condition={args.batch}", file=sys.stderr)
         return 2
 
+    languages = sorted({line["language"] for line in lines})
     print("=" * 66)
     print(f"BATCH: {args.batch}   ({len(lines)} lines)")
+    print(f"languages: {', '.join(languages)}")
     print("=" * 66)
     print()
     print(BATCH_NOTES[args.batch])

@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { categoryLabels, extractVoiceTransaction } from '../src/lib/voice/extract';
 import { guardExtraction } from '../src/lib/voice/guard';
 import { voiceExtractionSchema } from '../src/lib/voice/schema';
+import { isSupportedLanguage } from '../src/lib/voice/scope';
 import { buildReport, formatReport, scoreCase, type ScoredCase } from '../src/lib/voice/scorer';
 import { summariseWer } from '../src/lib/voice/wer';
 
@@ -107,12 +108,27 @@ const main = async (): Promise<void> => {
   const { referenceDate, prompts } = JSON.parse(readFileSync(promptsPath, 'utf8')) as PromptsFile;
   const asr = JSON.parse(readFileSync(options.asr, 'utf8')) as Record<string, AsrRow>;
 
+  /**
+   * Scope filter: Tamil and English only. A Hindi or Telugu line in an older
+   * prompt file would otherwise appear in the breakdown and drag the headline
+   * down on a language the product does not sell.
+   */
+  const deferred = prompts.filter((prompt) => !isSupportedLanguage(prompt.language));
   const paired = prompts
     .filter(
       (prompt) =>
-        (options.filter === null || prompt.id.startsWith(options.filter)) && asr[prompt.id]
+        isSupportedLanguage(prompt.language) &&
+        (options.filter === null || prompt.id.startsWith(options.filter)) &&
+        asr[prompt.id]
     )
     .map((prompt) => ({ prompt, heard: asr[prompt.id] as AsrRow }));
+
+  if (deferred.length > 0) {
+    console.log(
+      `scope: ${paired.length} in-scope cases ` +
+        `(${deferred.length} deferred-language prompt(s) skipped)\n`
+    );
+  }
 
   if (paired.length === 0) {
     console.error('no overlap between the prompt ids and the ASR output');
@@ -198,13 +214,42 @@ const main = async (): Promise<void> => {
           result.error ? `  (${result.error.slice(0, 90)})` : ''
         }`
       );
-      return result.error && !row.parseError
-        ? { ...row, parseError: result.error.slice(0, 200) }
-        : row;
+      // A provider failure is a transport problem, not a model error. Excluded
+      // from the score so the number reflects the extractor.
+      if (result.error) {
+        return {
+          ...row,
+          usable: false,
+          errored: true,
+          error: result.error.slice(0, 300),
+          parseError: result.error.slice(0, 300),
+        };
+      }
+      return row;
     }
   );
 
-  const report = buildReport(scored);
+  const erroredRows = scored.filter((row) => row.errored);
+  if (erroredRows.length > 0) {
+    console.log(
+      `\n${erroredRows.length} case(s) never got a response and are excluded: ${erroredRows
+        .map((row) => row.id)
+        .join(', ')}`
+    );
+  }
+  const report = buildReport(
+    scored.filter((row) => !row.errored),
+    paired.map(({ prompt }) => ({
+      id: prompt.id,
+      utterance: '',
+      referenceDate,
+      expected: {
+        ...prompt.expected,
+        original_transcript: '',
+        normalised_text: '',
+      },
+    }))
+  );
   console.log('');
   console.log('=== extraction (from what was actually heard) ===');
   console.log(formatReport(report));

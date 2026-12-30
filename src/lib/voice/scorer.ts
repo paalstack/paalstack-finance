@@ -50,6 +50,14 @@ export type ScoredCase = {
   /** Fields the extractor invented where the reference had none. */
   hallucinated: string[];
   actual?: VoiceExtraction;
+  /**
+   * True when the provider never returned a payload. Such a case is not a
+   * measurement of the model, so it is excluded from the score rather than
+   * counted as a miss.
+   */
+  errored?: boolean;
+  /** The provider's message, kept so a run can be diagnosed after the fact. */
+  error?: string;
 };
 
 const AMOUNT_TOLERANCE = 0.01;
@@ -179,6 +187,55 @@ export const scoreCase = (testCase: VoiceEvalCase, raw: unknown): ScoredCase => 
 
 export type FieldScore = { field: string; hits: number; total: number; accuracy: number };
 
+export type LanguageScore = {
+  /** The `expected.language` value: en, ta, mixed, hi, te. */
+  language: string;
+  cases: number;
+  usable: number;
+  usableRate: number;
+  /** Cases where the amount was exactly right, since a wrong amount is the expensive failure. */
+  amountCorrect: number;
+  headline: string;
+};
+
+/**
+ * Splits the score by spoken language.
+ *
+ * A single blended number is misleading once more than one language is in the
+ * set: English cases are easier than code-switched Tamil, so a good English run
+ * pulls the average up and hides a Tamil problem. The number that decides
+ * whether the product works for its actual users is the Tamil and Tanglish one.
+ */
+export const summariseByLanguage = (
+  scored: ScoredCase[],
+  cases: VoiceEvalCase[]
+): LanguageScore[] => {
+  const languageById = new Map(cases.map((testCase) => [testCase.id, testCase.expected.language]));
+  const buckets = new Map<string, ScoredCase[]>();
+
+  for (const row of scored) {
+    const language = languageById.get(row.id) ?? 'unknown';
+    const bucket = buckets.get(language) ?? [];
+    bucket.push(row);
+    buckets.set(language, bucket);
+  }
+
+  return [...buckets.entries()]
+    .map(([language, rows]) => {
+      const usable = rows.filter((row) => row.usable).length;
+      const amountCorrect = rows.filter((row) => row.fields.amount === 'hit').length;
+      return {
+        language,
+        cases: rows.length,
+        usable,
+        usableRate: rows.length === 0 ? 0 : usable / rows.length,
+        amountCorrect,
+        headline: `${((rows.length === 0 ? 0 : usable / rows.length) * 100).toFixed(1)}% usable (${usable}/${rows.length})`,
+      };
+    })
+    .sort((a, b) => b.cases - a.cases);
+};
+
 export type EvalReport = {
   cases: number;
   parsed: number;
@@ -190,9 +247,11 @@ export type EvalReport = {
   failures: ScoredCase[];
   /** The single headline number: usable share, as a percentage string. */
   headline: string;
+  /** Per-language split. The blended headline hides the language that matters. */
+  byLanguage: LanguageScore[];
 };
 
-export const buildReport = (scored: ScoredCase[]): EvalReport => {
+export const buildReport = (scored: ScoredCase[], casesById: VoiceEvalCase[] = []): EvalReport => {
   const cases = scored.length;
   const parsed = scored.filter((row) => row.parsed).length;
   const usable = scored.filter((row) => row.usable).length;
@@ -221,6 +280,7 @@ export const buildReport = (scored: ScoredCase[]): EvalReport => {
     fields,
     failures: scored.filter((row) => !row.usable),
     headline: `${(usableRate * 100).toFixed(1)}% usable (${usable}/${cases})`,
+    byLanguage: summariseByLanguage(scored, casesById),
   };
 };
 
@@ -233,6 +293,17 @@ export const formatReport = (report: EvalReport): string => {
   lines.push(`usable:           ${report.headline}`);
   lines.push(`critical fields:  ${(report.criticalAccuracy * 100).toFixed(1)}%`);
   lines.push(`false fills:      ${report.falseFills} (values invented where none was spoken)`);
+
+  if (report.byLanguage.length > 0) {
+    lines.push('');
+    lines.push('by language (the in-scope number is Tamil and Tanglish):');
+    for (const entry of report.byLanguage) {
+      const rate = (entry.usableRate * 100).toFixed(1).padStart(5);
+      lines.push(
+        `  ${entry.language.padEnd(8)} ${rate}% usable  amount ${entry.amountCorrect}/${entry.cases}  (${entry.usable}/${entry.cases})`
+      );
+    }
+  }
   lines.push('');
   lines.push('per field:');
   for (const field of report.fields) {

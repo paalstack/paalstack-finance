@@ -19,6 +19,7 @@ import { join } from 'node:path';
 
 import { categoryLabels, echoExtractor, extractVoiceTransaction } from '../src/lib/voice/extract';
 import { guardExtraction } from '../src/lib/voice/guard';
+import { isSupportedLanguage } from '../src/lib/voice/scope';
 import { buildReport, formatReport, scoreCase, type ScoredCase } from '../src/lib/voice/scorer';
 
 import type { ExpectedExtraction } from './voice-record-scaffold';
@@ -91,7 +92,15 @@ const main = async (): Promise<void> => {
     string | null
   >;
 
-  const selected = prompts.filter(
+  /**
+   * Scope filter, same rule as the text eval: Tamil and English only. A prompt
+   * in a deferred language is skipped and counted, never silently scored, so a
+   * stale prompt file cannot inflate or deflate the headline.
+   */
+  const inScope = prompts.filter((prompt) => isSupportedLanguage(prompt.language));
+  const deferred = prompts.length - inScope.length;
+
+  const selected = inScope.filter(
     (prompt) => options.filter === null || prompt.id.startsWith(options.filter)
   );
 
@@ -117,7 +126,9 @@ const main = async (): Promise<void> => {
 
   console.log(`voice recordings — ${options.dry ? 'dry' : 'live'} extractor`);
   console.log(`directory: ${options.dir}`);
-  console.log(`prompts: ${selected.length}`);
+  console.log(
+    `prompts: ${selected.length}${deferred ? ` (+${deferred} deferred-language skipped)` : ''}`
+  );
   console.log(`transcribed: ${transcribed.length}`);
   console.log(`not recorded yet: ${missingAudio.length}`);
   console.log(`unintelligible (counts as ASR failure): ${asrFailures.length}`);

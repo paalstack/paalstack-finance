@@ -17,6 +17,7 @@ import { join } from 'node:path';
 
 import { evalCases } from '../src/lib/voice/eval-cases';
 import { categoryLabels, echoExtractor, extractVoiceTransaction } from '../src/lib/voice/extract';
+import { isSupportedLanguage, languageLabel, supportedLanguages } from '../src/lib/voice/scope';
 import { buildReport, formatReport, scoreCase, type ScoredCase } from '../src/lib/voice/scorer';
 
 type Options = {
@@ -25,6 +26,8 @@ type Options = {
   limit: number | null;
   concurrency: number;
   outDir: string;
+  /** Include Hindi and Telugu, which the product does not support yet. */
+  allLanguages: boolean;
 };
 
 const parseArgs = (argv: string[]): Options => {
@@ -34,6 +37,7 @@ const parseArgs = (argv: string[]): Options => {
     limit: null,
     concurrency: 2,
     outDir: '.voice-eval',
+    allLanguages: false,
   };
 
   for (const arg of argv) {
@@ -45,7 +49,7 @@ const parseArgs = (argv: string[]): Options => {
     else if (arg.startsWith('--out=')) options.outDir = arg.slice('--out='.length);
     else if (arg === '--help' || arg === '-h') {
       console.log(
-        'usage: pnpm voice:eval [--dry] [--filter=<id-prefix>] [--limit=N] [--concurrency=N]'
+        'usage: pnpm voice:eval [--dry] [--all-languages] [--filter=<id-prefix>] [--limit=N] [--concurrency=N]'
       );
       process.exit(0);
     } else {
@@ -82,9 +86,16 @@ const mapWithConcurrency = async <T, R>(
 const main = async (): Promise<void> => {
   const options = parseArgs(process.argv.slice(2));
 
-  const selected = evalCases.filter(
-    (testCase) => options.filter === null || testCase.id.startsWith(options.filter)
-  );
+  /**
+   * Scope filter. Tamil and English only, per the owner's instruction on
+   * 2026-12-30: Hindi and Telugu cases are kept in the corpus but excluded from
+   * the headline, because a number he cannot act on is not a measurement.
+   */
+  const selected = evalCases.filter((testCase) => {
+    if (options.filter !== null && !testCase.id.startsWith(options.filter)) return false;
+    if (options.allLanguages) return true;
+    return isSupportedLanguage(testCase.expected.language);
+  });
   const cases = options.limit === null ? selected : selected.slice(0, options.limit);
 
   if (cases.length === 0) {
@@ -93,7 +104,11 @@ const main = async (): Promise<void> => {
   }
 
   const mode = options.dry ? 'dry (echo extractor)' : 'live (configured AI provider)';
+  const scope = options.allLanguages
+    ? 'all languages'
+    : `in scope: ${supportedLanguages.map(languageLabel).join(', ')}`;
   console.log(`voice extraction eval — ${mode}`);
+  console.log(`scope: ${scope}`);
   console.log(`cases: ${cases.length}, concurrency: ${options.concurrency}\n`);
 
   let completed = 0;
@@ -111,20 +126,51 @@ const main = async (): Promise<void> => {
 
       const row = scoreCase(testCase, result.raw);
       completed += 1;
-      const mark = row.usable ? 'ok  ' : 'MISS';
+
+      /**
+       * A provider failure is not a model failure.
+       *
+       * The first scoped run scored 85.7% with two cases failing as
+       * "expected object, received null" - the request never returned a
+       * payload. Counting that as an extraction error understates the model and
+       * sends you tuning a prompt for a transport problem. These are recorded
+       * as `errored` and excluded from the headline, then reported separately
+       * so a run with many of them is obviously untrustworthy rather than
+       * quietly pessimistic.
+       */
+      const errored = Boolean(result.error);
+      const status = (): string => {
+        if (errored) return 'ERR ';
+        return row.usable ? 'ok  ' : 'MISS';
+      };
+      const mark = status();
       console.log(
         `[${String(completed).padStart(2)}/${cases.length}] ${mark} ${testCase.id}${
-          result.error ? `  (extractor error: ${result.error.slice(0, 120)})` : ''
+          result.error ? `  (${result.error.slice(0, 120)})` : ''
         }`
       );
-      if (result.error && !row.parseError) {
-        return { ...row, parseError: result.error.slice(0, 200) };
-      }
-      return row;
+
+      return {
+        ...row,
+        usable: errored ? false : row.usable,
+        errored,
+        error: result.error?.slice(0, 300),
+        parseError: errored ? result.error?.slice(0, 300) : row.parseError,
+      };
     }
   );
 
-  const report = buildReport(scored);
+  const scoredOk = scored.filter((row) => !row.errored);
+  const errored = scored.filter((row) => row.errored);
+
+  const report = buildReport(scoredOk, cases);
+
+  if (errored.length > 0) {
+    console.log(
+      `\n${errored.length} case(s) never got a response from the provider and are ` +
+        `excluded from the score: ${errored.map((row) => row.id).join(', ')}`
+    );
+  }
 
   console.log(`\n${formatReport(report)}`);
 
