@@ -8,6 +8,18 @@ import { useEffect, useState } from 'react';
 import { useAcceptFamilyInvite } from '@/hooks/mutations';
 import { createBrowserSupabaseClient } from '@/lib/supabase';
 
+/** Shape returned by the `get_family_invite_by_token` RPC (migration 0012). */
+type InviteRow = {
+  invite_id: string;
+  family_id: string;
+  family_name: string;
+  invited_email: string;
+  inviter_name: string;
+  role: string;
+  status: string;
+  expires_at: string;
+};
+
 type InviteDetails = {
   inviteId: string;
   familyId: string;
@@ -40,9 +52,11 @@ export const InviteAcceptView = ({ token }: InviteAcceptViewProps) => {
     const fetchInvite = async () => {
       try {
         const supabase = createBrowserSupabaseClient();
-        const { data, error } = await supabase.rpc('get_family_invite_by_token', {
+        // `rpc()` is typed as `any` by the untyped Supabase client; narrow the
+        // envelope once here rather than casting every field below.
+        const { data, error } = (await supabase.rpc('get_family_invite_by_token', {
           p_token: token,
-        });
+        })) as { data: InviteRow[] | InviteRow | null; error: { message: string } | null };
 
         if (error) throw new Error(error.message);
         if (!data || (Array.isArray(data) && data.length === 0)) {
@@ -65,20 +79,20 @@ export const InviteAcceptView = ({ token }: InviteAcceptViewProps) => {
           return;
         }
 
-        if (new Date(row.expires_at as string) < new Date()) {
+        if (new Date(row.expires_at) < new Date()) {
           setLoadError('This invitation has expired.');
           return;
         }
 
         setInvite({
-          inviteId: row.invite_id as string,
-          familyId: row.family_id as string,
-          familyName: row.family_name as string,
-          invitedEmail: row.invited_email as string,
-          inviterName: row.inviter_name as string,
-          role: row.role as string,
-          status: row.status as string,
-          expiresAt: row.expires_at as string,
+          inviteId: row.invite_id,
+          familyId: row.family_id,
+          familyName: row.family_name,
+          invitedEmail: row.invited_email,
+          inviterName: row.inviter_name,
+          role: row.role,
+          status: row.status,
+          expiresAt: row.expires_at,
         });
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : 'Failed to load invitation');

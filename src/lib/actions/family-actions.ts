@@ -115,14 +115,17 @@ export const createFamilyInviteAction = async (
     let emailSent = false;
     if (isEmailEnabled()) {
       try {
-        const [{ data: inviterProfile }, { data: familyData }] = await Promise.all([
+        const [{ data: inviterProfile }, { data: familyData }]: [
+          { data: ProfileRef },
+          { data: { name: string } | null },
+        ] = await Promise.all([
           supabase.from('profiles').select('full_name, email').eq('id', user.id).single(),
           supabase.from('families').select('name').eq('id', familyId).single(),
         ]);
         const inviterProfileTyped = inviterProfile;
         await sendFamilyInviteEmail({
           to: normalizedEmail,
-          familyName: (familyData?.name as string | null) ?? 'your family',
+          familyName: familyData?.name ?? 'your family',
           inviterName:
             inviterProfileTyped?.full_name ?? inviterProfileTyped?.email ?? 'A family member',
           role,
@@ -230,14 +233,17 @@ export const resendFamilyInviteAction = async (
     if (isEmailEnabled()) {
       try {
         const supabase = await createClient();
-        const [{ data: inviterProfile }, { data: familyData }] = await Promise.all([
+        const [{ data: inviterProfile }, { data: familyData }]: [
+          { data: ProfileRef },
+          { data: { name: string } | null },
+        ] = await Promise.all([
           supabase.from('profiles').select('full_name, email').eq('id', user.id).single(),
           supabase.from('families').select('name').eq('id', parsed.data.familyId).single(),
         ]);
         const inviterProfileTyped = inviterProfile;
         await sendFamilyInviteEmail({
           to: existing.email,
-          familyName: (familyData?.name as string | null) ?? 'your family',
+          familyName: familyData?.name ?? 'your family',
           inviterName:
             inviterProfileTyped?.full_name ?? inviterProfileTyped?.email ?? 'A family member',
           role: existing.role,

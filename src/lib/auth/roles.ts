@@ -2,26 +2,17 @@ import { type FamilyMemberRole } from '@/lib/db/schema/family-members';
 import { createClient } from '@/lib/supabase/server';
 import { ForbiddenError, UnauthorizedError } from '@/lib/utils/error';
 
+import { canWriteFamilyData } from './role-rank';
 import { requireAuth } from './session';
 
+export {
+  FAMILY_ROLE_RANK,
+  canManageFamily,
+  canWriteFamilyData,
+  hasFamilyRoleAtLeast,
+} from './role-rank';
+
 export type { FamilyMemberRole } from '@/lib/db/schema/family-members';
-
-/** Higher rank = more privilege. Used for "at least this role" checks. */
-const FAMILY_ROLE_RANK: Record<FamilyMemberRole, number> = {
-  viewer: 0,
-  member: 1,
-  admin: 2,
-  owner: 3,
-};
-
-export const canManageFamily = (role: FamilyMemberRole): boolean =>
-  FAMILY_ROLE_RANK[role] >= FAMILY_ROLE_RANK.admin;
-
-export const canWriteFamilyData = (role: FamilyMemberRole): boolean =>
-  FAMILY_ROLE_RANK[role] >= FAMILY_ROLE_RANK.member;
-
-export const hasFamilyRoleAtLeast = (role: FamilyMemberRole, minimum: FamilyMemberRole): boolean =>
-  FAMILY_ROLE_RANK[role] >= FAMILY_ROLE_RANK[minimum];
 
 export type FamilyMembership = {
   familyId: string;
@@ -73,4 +64,15 @@ export const requireFamilyRole = async (familyId: string, allowedRoles: FamilyMe
   }
 
   return { user, membership };
+};
+
+/**
+ * Requires the caller to be at least a `member` of `familyId` (viewers are
+ * read-only). Used by the shared write guards in `lib/actions/_shared`.
+ */
+export const assertFamilyWriteAccess = async (familyId: string, userId: string): Promise<void> => {
+  const membership = await getFamilyMembership(familyId, userId);
+  if (!membership || !canWriteFamilyData(membership.role)) {
+    throw new ForbiddenError('You do not have permission to write to this family');
+  }
 };

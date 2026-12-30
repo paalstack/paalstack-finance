@@ -57,7 +57,13 @@ export const useCreateFamily = () => {
       } = await supabase.auth.getUser();
       if (!user) throw new Error('Unauthorized');
 
-      const { data: family, error: familyError } = await supabase
+      const {
+        data: family,
+        error: familyError,
+      }: {
+        data: { id: string } | null;
+        error: { message: string } | null;
+      } = await supabase
         .from('families')
         .insert({
           owner_id: user.id,
@@ -69,6 +75,7 @@ export const useCreateFamily = () => {
         .select('id')
         .single();
       if (familyError) throw new Error(familyError.message);
+      if (!family) throw new Error('Failed to create family');
 
       const { error: memberError } = await supabase.from('family_members').insert({
         family_id: family.id,

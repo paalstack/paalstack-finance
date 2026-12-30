@@ -45,6 +45,6 @@ const fetchFamilyInvites = async (familyId: string): Promise<FamilyInviteSummary
 export const useFamilyInvites = (familyId: string | undefined) =>
   useQuery({
     queryKey: familyInvitesQueryKeys.list(familyId ?? ''),
-    queryFn: () => fetchFamilyInvites(familyId!),
+    queryFn: () => fetchFamilyInvites(familyId ?? ''),
     enabled: Boolean(familyId),
   });

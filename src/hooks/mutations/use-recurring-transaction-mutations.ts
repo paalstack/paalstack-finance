@@ -6,6 +6,7 @@ import {
   postRecurringTransactionNowAction,
   updateRecurringTransactionAction,
 } from '@/lib/actions/recurring-transaction-actions';
+import { newIdempotencyKey } from '@/lib/utils/idempotency';
 import {
   type CreateRecurringTransactionInput,
   type UpdateRecurringTransactionInput,
@@ -62,7 +63,7 @@ export const usePostRecurringTransactionNow = () => {
 
   return useMutation({
     mutationFn: async (id: string) => {
-      const result = await postRecurringTransactionNowAction(id);
+      const result = await postRecurringTransactionNowAction(id, newIdempotencyKey());
       if (!result.success) throw new Error(result.error);
       return result.data;
     },
