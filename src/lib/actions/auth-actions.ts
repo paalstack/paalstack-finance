@@ -26,13 +26,18 @@ export type AuthActionResult = { error: string } | undefined;
  * Signup outcome, distinct from the other auth actions because a successful
  * `signUp` call is not the same as a usable account.
  *
- * `needs_confirmation` means the account exists but Supabase issued a
- * confirmation email and no session was created yet. Reporting that as a
- * plain success is what made a fresh signup look like it worked and then fail
- * at login with "Email not confirmed".
+ * `needs_confirmation` means the account was just created and a confirmation
+ * email is on its way. `account_exists` means the address already had an
+ * account: Supabase deliberately hides that to prevent enumeration, returning
+ * a synthetic user with an empty `identities` array and sending no mail at all.
+ * Both used to report plain success, which is why "sign up again" produced a
+ * success screen and no email.
  */
 export type SignupActionResult =
-  { error: string } | { status: 'signed_in' } | { status: 'needs_confirmation'; email: string };
+  | { error: string }
+  | { status: 'signed_in' }
+  | { status: 'needs_confirmation'; email: string }
+  | { status: 'account_exists'; email: string };
 
 /**
  * Best-effort client IP for rate-limit keying. Trusts `x-forwarded-for` from
@@ -133,6 +138,13 @@ export const signUpAction = async (input: SignupInput): Promise<SignupActionResu
     }
     revalidatePath('/', 'layout');
     return { status: 'signed_in' };
+  }
+
+  // An already-registered address comes back as a user with no identities and
+  // no session. Supabase sends nothing in that case, so saying "check your
+  // email" would be a lie the user cannot act on.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    return { status: 'account_exists', email: parsed.data.email };
   }
 
   if (data.user) {

@@ -2,6 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Form, toast, TypographyP } from '@paalstack/react-ui';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -9,11 +10,11 @@ import { useForm } from 'react-hook-form';
 import { useSignup } from '@/features/auth';
 import { signupSchema, type SignupInput } from '@/lib/validations/auth';
 
-type PendingConfirmation = { email: string };
+type Outcome = { kind: 'pending' | 'exists'; email: string };
 
 export const SignupForm = () => {
   const router = useRouter();
-  const [pending, setPending] = useState<PendingConfirmation | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const { mutateAsync } = useSignup();
 
   const form = useForm<SignupInput>({
@@ -34,20 +35,45 @@ export const SignupForm = () => {
         return;
       }
 
-      setPending({ email: result.email });
+      setOutcome({
+        kind: result.status === 'account_exists' ? 'exists' : 'pending',
+        email: result.email,
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to create account');
     }
   };
 
-  if (pending) {
+  if (outcome?.kind === 'exists') {
+    return (
+      <div className="space-y-3">
+        <TypographyP className="text-center text-sm font-medium">
+          An account already exists for this email.
+        </TypographyP>
+        <TypographyP className="text-muted-foreground text-center text-sm">
+          We did not send another confirmation email, because {outcome.email} is already registered.
+          Sign in instead, or reset the password if you have forgotten it.
+        </TypographyP>
+        <div className="flex justify-center gap-4 text-sm">
+          <Link className="underline" href="/login">
+            Sign in
+          </Link>
+          <Link className="underline" href="/forgot-password">
+            Reset password
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (outcome) {
     return (
       <div className="space-y-3">
         <TypographyP className="text-center text-sm font-medium">
           Check your email to confirm your account.
         </TypographyP>
         <TypographyP className="text-muted-foreground text-center text-sm">
-          We sent a confirmation link to {pending.email}. Open it, then sign in. Nothing arrives
+          We sent a confirmation link to {outcome.email}. Open it, then sign in. Nothing arrives
           within a few minutes? Check the spam folder, then try again.
         </TypographyP>
       </div>
