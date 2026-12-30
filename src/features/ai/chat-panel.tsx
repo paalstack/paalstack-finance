@@ -35,6 +35,7 @@ export const ChatPanel = ({
 }: ChatPanelProps) => {
   const [input, setInput] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pendingUrlSync = useRef(false);
 
   const { messages, sendMessage, status, error, regenerate } = useChat({
     id: conversationId,
@@ -52,6 +53,16 @@ export const ChatPanel = ({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
+  // Sync the URL once the first turn has finished streaming, so a refresh or a
+  // shared link lands on the persisted conversation without interrupting the
+  // reply.
+  useEffect(() => {
+    if (!pendingUrlSync.current) return;
+    if (status === 'streaming' || status === 'submitted') return;
+    pendingUrlSync.current = false;
+    onFirstMessage?.();
+  }, [status, onFirstMessage]);
+
   const submit = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || isBusy || !aiEnabled) return;
@@ -59,7 +70,14 @@ export const ChatPanel = ({
     void sendMessage({ text: trimmed });
     setInput('');
     track('ai_message_sent', { conversationId });
-    if (isFirstMessage) onFirstMessage?.();
+    // Deliberately NOT calling onFirstMessage here. The parent's handler does a
+    // router.replace to /assistant/[id], which remounts this panel and discards
+    // the in-flight stream — the user saw their question vanish and an empty
+    // chat. The URL is synced after the turn finishes instead (see the effect
+    // below), when there is no stream left to lose.
+    if (isFirstMessage) {
+      pendingUrlSync.current = true;
+    }
   };
 
   return (
