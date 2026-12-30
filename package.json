@@ -1,7 +1,7 @@
 {
   "name": "paalstack-finance",
   "version": "0.1.0",
-  "description": "PaalStack Finance — personal expense tracking, income management, budgets, and AI insights built on Next.js 16, React 19, Supabase, and Drizzle ORM.",
+  "description": "PaalStack Finance \u2014 personal expense tracking, income management, budgets, and AI insights built on Next.js 16, React 19, Supabase, and Drizzle ORM.",
   "type": "module",
   "private": true,
   "scripts": {
@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "voice:eval": "tsx --env-file-if-exists=.env.local scripts/voice-eval.ts",
     "prepare": "husky",
     "commit": "cz",
     "db:generate": "drizzle-kit generate",
@@ -26,7 +27,8 @@
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx --env-file=.env src/lib/db/seed/index.ts",
     "clean": "rm -rf .next node_modules/.cache",
-    "clean:all": "rm -rf .next node_modules pnpm-lock.yaml"
+    "clean:all": "rm -rf .next node_modules pnpm-lock.yaml",
+    "voice:guard-check": "tsx --env-file-if-exists=.env.local scripts/voice-guard-check.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.8",

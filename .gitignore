@@ -47,3 +47,6 @@ supabase/.temp/
 
 .agents
 .vercel
+
+# Voice eval artifacts (run output, compared locally)
+.voice-eval

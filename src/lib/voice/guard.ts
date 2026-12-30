@@ -1,0 +1,280 @@
+import type { VoiceExtraction } from './schema';
+
+/**
+ * The gate between an extraction and a write to the ledger.
+ *
+ * The eval showed the model is strong on amounts (100%) and dates, and weak on
+ * exactly one thing that matters more than the rest: it guessed "expense" for
+ * "Amazon 1500", where the speaker never said whether money left or arrived.
+ * Prompting harder does not fix that class reliably, so this file does not
+ * trust `needs_clarification`. It re-derives the decision from the utterance
+ * itself and refuses to write when the utterance cannot support the answer.
+ *
+ * Same reasoning as the ownership predicate on the balance path: the guard is
+ * the enforcement point, and it must hold even when the layer above is wrong.
+ */
+
+export type GuardDecision =
+  | { action: 'write'; transaction: VoiceExtraction; warnings: string[] }
+  | { action: 'ask'; question: string; reason: GuardReason }
+  | { action: 'reject'; reason: GuardReason; message: string };
+
+export type GuardReason =
+  | 'not_a_transaction'
+  | 'missing_amount'
+  | 'missing_direction'
+  | 'ambiguous_direction'
+  | 'implausible_amount'
+  | 'future_date';
+
+/**
+ * Amounts at or above this are always read back for confirmation, even when
+ * every field is clear. A misheard "fifty thousand" is recoverable in a way a
+ * silently posted one is not.
+ */
+export const CONFIRMATION_THRESHOLD = 10_000;
+
+/**
+ * Verbs that state a direction on their own. Used to decide whether a bare
+ * "<merchant> <amount>" utterance is ambiguous.
+ *
+ * Deliberately covers the Indian-English and code-switched forms, because
+ * "kuduthen" and "anuppunen" carry the same directional weight as "paid".
+ */
+const OUTGOING_MARKERS = [
+  'spent',
+  'spend',
+  'paid',
+  'pay',
+  'bought',
+  'buy',
+  'gave',
+  'give',
+  'sent',
+  'send',
+  'debited',
+  'charged',
+  'purchased',
+  'kuduthen',
+  'kuduthan',
+  'selavu',
+  'anuppunen',
+  'kharch',
+  'kharcha',
+  'diya',
+  'bheja',
+  // Tamil script. Required: without these the guard asked a clarifying
+  // question on every Tamil utterance, which defeats the point of a
+  // voice-first product for people who do not speak English.
+  'வாங்கினேன்',
+  'வாங்கினேன்',
+  'வாங்கியது',
+  'போட்டேன்',
+  'குடுத்தேன்',
+  'கொடுத்தேன்',
+  'செலவு',
+  'செலுத்தினேன்',
+  'அனுப்பினேன்',
+  'சாப்பிட்டேன்',
+  // Hindi script.
+  'खरीदी',
+  'खरीदा',
+  'खरीदे',
+  'दिया',
+  'दिए',
+  'दी',
+  'भेजा',
+  'भेजे',
+  'खर्च',
+  'चुकाया',
+  'लिया',
+  // Telugu script.
+  'కొన్నాను',
+  'కొన్నాము',
+  'చెల్లించాను',
+  'చెల్లించ',
+  'ఇచ్చాను',
+  'పంపాను',
+  'ఖర్చు',
+  'తిన్నాను',
+];
+
+const INCOMING_MARKERS = [
+  'received',
+  'receive',
+  'got',
+  'get',
+  'earned',
+  'credited',
+  'salary',
+  'refund',
+  'cashback',
+  'kidaithathu',
+  'vandhathu',
+  'mila',
+  'mili',
+  // Tamil script: received / came.
+  'கிடைத்தது',
+  'வந்தது',
+  'கிடைத்த',
+  // Hindi script: came / received.
+  'आया',
+  'आयी',
+  'मिली',
+  'मिला',
+  'मिले',
+  // Telugu script: came / received.
+  'వచ్చింది',
+  'వచ్చాయి',
+];
+
+const hasMarker = (text: string, markers: string[]): boolean =>
+  markers.some((marker) => text.includes(marker));
+
+/**
+ * English money shorthand drops the verb: "5k for flight tickets", "200 petrol".
+ * A "for <thing>" clause with no incoming verb is a spend, not a receipt. This
+ * is the one structural case the marker lists miss.
+ */
+const looksLikeBareSpend = (text: string): boolean =>
+  // Digits ("5k for x", "200 on petrol") or number words ("two thousand rupees
+  // for rent"). Deliberately anchored to the start so a mid-sentence "for"
+  // cannot rescue a genuine "Amazon 1500".
+  /^\s*(?:rs\.?\s*)?(?:[\d,.]+|[a-z\s]{3,40}?)\s*(?:k|thousand|lakh|rupees?|ruba)?\s+(?:for|on)\s+\S/i.test(
+    text
+  );
+
+/**
+ * True when the utterance itself names a direction, regardless of what the
+ * model decided. This is the check the model failed on gap-02.
+ */
+export const utteranceStatesDirection = (utterance: string): boolean => {
+  const text = utterance.toLowerCase().trim();
+  if (hasMarker(text, OUTGOING_MARKERS) || hasMarker(text, INCOMING_MARKERS)) return true;
+  return looksLikeBareSpend(text);
+};
+
+/** True when the utterance states both directions, which is a transfer. */
+export const utteranceIsTransferLike = (utterance: string): boolean => {
+  const text = utterance.toLowerCase();
+  return hasMarker(text, OUTGOING_MARKERS) && hasMarker(text, INCOMING_MARKERS);
+};
+
+/**
+ * Upper bound on a single personal transaction. Anything above this is almost
+ * certainly a misheard number ("five lakh" heard as "fifty lakh"), and posting
+ * it would corrupt the balance by an order of magnitude.
+ */
+export const MAX_PLAUSIBLE_AMOUNT = 50_00_000;
+
+export const guardExtraction = ({
+  utterance,
+  extraction,
+  today,
+}: {
+  utterance: string;
+  extraction: VoiceExtraction;
+  /** Reference date, YYYY-MM-DD. */
+  today: string;
+}): GuardDecision => {
+  const warnings: string[] = [];
+
+  if (!extraction.is_transaction) {
+    return {
+      action: 'reject',
+      reason: 'not_a_transaction',
+      message: 'That was not a transaction, so nothing was recorded.',
+    };
+  }
+
+  if (extraction.amount === null || extraction.amount <= 0) {
+    return {
+      action: 'ask',
+      reason: 'missing_amount',
+      question: extraction.clarification_question ?? 'How much was it?',
+    };
+  }
+
+  if (extraction.amount > MAX_PLAUSIBLE_AMOUNT) {
+    return {
+      action: 'ask',
+      reason: 'implausible_amount',
+      question: `That is ${extraction.amount.toLocaleString('en-IN')} ${extraction.currency ?? 'INR'}. Is that the right amount?`,
+    };
+  }
+
+  if (extraction.type === null) {
+    return {
+      action: 'ask',
+      reason: 'missing_direction',
+      question: extraction.clarification_question ?? 'Was that money you spent or received?',
+    };
+  }
+
+  /**
+   * The gap-02 case. The model filled `type` with "expense" on an utterance
+   * that never said whether money left. When the utterance carries no
+   * directional verb, the type is the model's guess, not the speaker's
+   * statement, so it cannot be written without asking.
+   *
+   * A transfer is exempt: "moved 5000 from savings to current" states both
+   * sides and needs no verb in the marker list.
+   */
+  if (extraction.type !== 'transfer' && !utteranceStatesDirection(utterance)) {
+    return {
+      action: 'ask',
+      reason: 'ambiguous_direction',
+      question: `Was that ${formatAmount(extraction)} you spent or received?`,
+    };
+  }
+
+  if (extraction.currency === null) {
+    warnings.push('Currency was not stated; INR assumed.');
+  }
+
+  if (extraction.date === null) {
+    warnings.push(`No date was stated; ${today} used.`);
+  } else if (extraction.date > today) {
+    return {
+      action: 'ask',
+      reason: 'future_date',
+      question: `${extraction.date} is in the future. Did you mean a different date?`,
+    };
+  }
+
+  if (extraction.category === null) {
+    warnings.push('No category matched; the transaction will be filed under Others.');
+  }
+
+  if (extraction.amount >= CONFIRMATION_THRESHOLD) {
+    warnings.push(`Read back to the user before it is trusted: ${formatAmount(extraction)}.`);
+  }
+
+  return { action: 'write', transaction: extraction, warnings };
+};
+
+const formatAmount = (extraction: VoiceExtraction): string => {
+  const currency = extraction.currency ?? 'INR';
+  const symbol = currency === 'INR' ? '₹' : '';
+  const value = (extraction.amount ?? 0).toLocaleString('en-IN');
+  return symbol ? `${symbol}${value}` : `${value} ${currency}`;
+};
+
+/**
+ * The line spoken back after a successful write. Reading the result back is
+ * what makes a hands-free confirmation safe: the user hears what was recorded
+ * and can correct it in the same breath, without a screen.
+ */
+export const buildConfirmationUtterance = (
+  transaction: VoiceExtraction,
+  options: { categoryLabel?: string } = {}
+): string => {
+  const direction = transaction.type === 'income' ? 'Received' : 'Spent';
+  const what = transaction.merchant ?? transaction.item ?? options.categoryLabel ?? 'a transaction';
+  const when =
+    transaction.date === null
+      ? ''
+      : ` on ${new Date(transaction.date).toLocaleDateString('en-IN')}`;
+
+  return `${direction} ${formatAmount(transaction)} on ${what}${when}. Say undo to remove it.`;
+};
