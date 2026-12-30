@@ -63,6 +63,34 @@ describe('spokenNumbers', () => {
     expect(spokenNumbers('జీతం లక్షన్నర రూపాయలు').map((n) => n.value)).toContain(150000);
   });
 
+  it('reads a decimal with a native-script scale word', () => {
+    // मुझे 1.5 लाख is the hi-02 case. A Latin-only table plus `\\b` produced
+    // [1.5, 100000] and no 150000, so a correct extraction of 150000 looked
+    // unsupported and the guard asked a question it should not have asked.
+    expect(spokenNumbers('मुझे 1.5 लाख सैलरी मिली').map((n) => n.value)).toEqual([150000]);
+  });
+
+  it('reads a decimal with a Latin scale word', () => {
+    expect(spokenNumbers('spent 1.5 lakh on rent').map((n) => n.value)).toEqual([150000]);
+  });
+
+  it('reads a whole number with a native-script scale word', () => {
+    expect(spokenNumbers('15 लाख का घर').map((n) => n.value)).toEqual([1500000]);
+  });
+
+  it('does not invent a scale word out of a longer word', () => {
+    // "k" inside "tickets" used to compose a phantom 1000, which would have
+    // made a wrong amount look supported. The only number here is 5000.
+    expect(spokenNumbers('Spent 5k on flight tickets').map((n) => n.value)).toEqual([5000]);
+  });
+
+  it('does not read a unit word as a scale word', () => {
+    // "15 litres" is not fifteen lakh.
+    expect(spokenNumbers('bought 15 litres of milk for 900').map((n) => n.value)).toEqual([
+      15, 900,
+    ]);
+  });
+
   it('returns nothing for an utterance with no number', () => {
     expect(spokenNumbers('I bought groceries at Reliance')).toHaveLength(0);
   });

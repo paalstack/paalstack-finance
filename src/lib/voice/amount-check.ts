@@ -64,18 +64,11 @@ const SCALES: { words: string[]; value: number }[] = [
     value: 100_000,
   },
   {
-    words: [
-      'thousand',
-      'k',
-      'ஆயிரம்',
-      'ஆயிரத்து',
-      'ஆயிரத்து',
-      'हज़ार',
-      'हजार',
-      'వేల',
-      'వెయ్యి',
-      'వేయి',
-    ],
+    // No bare 'k' here. The tokeniser scans for lexicon words as substrings, so
+    // a single-letter scale matched the "k" inside "tickets" and composed a
+    // phantom 1000. A one-letter scale is only ever valid immediately after
+    // digits, which DIGIT_SCALES handles with a real pattern.
+    words: ['thousand', 'ஆயிரம்', 'ஆயிரத்து', 'ஆயிரத்து', 'हज़ार', 'हजार', 'వేల', 'వెయ్యి', 'వేయి'],
     value: 1_000,
   },
   {
@@ -181,28 +174,52 @@ const push = (list: SpokenNumber[], value: number, source: string): void => {
   if (Number.isFinite(value) && value > 0) list.push({ value, source });
 };
 
-const unitToMultiplier = (unit: string): number => {
-  if (unit === 'k') return 1_000;
-  if (unit === 'l' || unit === 'lakh') return 100_000;
-  return 10_000_000;
-};
+/**
+ * Scale words usable directly after digits, longest first so "lakh" is not read
+ * as "l" followed by leftover letters.
+ *
+ * A Latin-only table here was a bug. `\b` is defined against [A-Za-z0-9_], so it
+ * never fires after a Devanagari or Tamil letter, and "1.5 लाख" produced
+ * [1.5, 100000] with no 150000 anywhere. That is the exact failure the amount
+ * check exists to catch, reproduced inside the check itself.
+ */
+const DIGIT_SCALES: { word: string; value: number }[] = [
+  ...SCALES.flatMap((entry) => entry.words.map((word) => ({ word, value: entry.value }))),
+  // Digit shorthand: "5k", "1.5l", "2cr". Only meaningful glued to a number.
+  { word: 'k', value: 1_000 },
+  { word: 'l', value: 100_000 },
+].sort((a, b) => b.word.length - a.word.length);
 
-/** Digits, with "5k" / "1.5l" shorthand and Indian digit grouping. */
-const findDigits = (text: string): SpokenNumber[] => {
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Digits, with "5k" / "1.5 lakh" / "1.5 लाख" shorthand and Indian digit grouping.
+ *
+ * Returns the text with every consumed span blanked, so later passes cannot read
+ * the mantissa or the scale word a second time. Without that, "1.5 lakh" also
+ * offers 1.5 and 100000 as amounts the speaker said, and a model returning
+ * 100000 for one and a half lakh would look supported.
+ */
+const findDigits = (text: string): { found: SpokenNumber[]; remaining: string } => {
   const found: SpokenNumber[] = [];
+  let remaining = text;
 
-  for (const match of text.matchAll(/(\d+(?:[.,]\d+)?)\s*(k|l|lakh|cr|crore)\b/gi)) {
-    const base = Number((match[1] ?? '').replace(/,/g, ''));
-    const unit = (match[2] ?? '').toLowerCase();
-    const multiplier = unitToMultiplier(unit);
-    push(found, base * multiplier, match[0]);
+  for (const { word, value } of DIGIT_SCALES) {
+    // A single-letter unit must not swallow the first letter of a following
+    // word: "15 litres" is not fifteen lakh.
+    const tail = word.length === 1 ? '(?![a-z])' : '';
+    const pattern = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*${escapeRegex(word)}${tail}`, 'gi');
+    remaining = remaining.replace(pattern, (match: string, mantissa: string) => {
+      push(found, Number(mantissa.replace(/,/g, '')) * value, match.trim());
+      return ' ';
+    });
   }
 
-  for (const match of text.matchAll(/\d[\d,]*\.?\d*/g)) {
+  for (const match of remaining.matchAll(/\d[\d,]*\.?\d*/g)) {
     push(found, Number(match[0].replace(/,/g, '')), match[0]);
   }
 
-  return found;
+  return { found, remaining };
 };
 
 /** Longest-match-first tokenisation of every known number word, in order. */
@@ -301,7 +318,8 @@ const compose = (tokens: Token[]): SpokenNumber[] => {
 
 /** Every number a listener could plausibly have heard in the utterance. */
 export const spokenNumbers = (utterance: string): SpokenNumber[] => {
-  const all: SpokenNumber[] = [...findDigits(utterance)];
+  const digits = findDigits(utterance.toLowerCase());
+  const all: SpokenNumber[] = [...digits.found];
 
   /**
    * Compound words first: they are a complete amount on their own, and the
@@ -312,7 +330,7 @@ export const spokenNumbers = (utterance: string): SpokenNumber[] => {
    * 150000 and 100000. Reporting the wrong value as heard is worse than
    * reporting nothing, because it makes the wrong amount look supported.
    */
-  let remaining = utterance.toLowerCase();
+  let remaining = digits.remaining;
   for (const { words, value } of COMPOUNDS) {
     for (const word of words) {
       if (remaining.includes(word)) {
