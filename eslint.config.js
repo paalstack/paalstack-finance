@@ -236,6 +236,15 @@ export default [
     },
   },
 
+  // CLI scripts: stdout IS the output. A no-console rule here would force
+  // every runner to hide its report behind a logger for no benefit.
+  {
+    files: ['scripts/**/*.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+
   // Prettier config (must be last to override other configs)
   eslintPluginPrettierRecommended,
 

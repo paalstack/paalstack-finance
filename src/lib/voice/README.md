@@ -28,7 +28,7 @@ nothing.
 
 ## What "usable" means
 
-A case is usable when every critical field is right *and* the clarification
+A case is usable when every critical field is right _and_ the clarification
 decision is right. Critical fields are `type`, `amount`, `currency`, `date`.
 
 `merchant`, `item`, `payment_method` and `category` are scored but not critical.
@@ -59,13 +59,13 @@ have been touched, and the guard allowed a write anyway.
 
 31 cases, four consecutive runs on `nvidia/nemotron-3-ultra-550b-a55b:free`:
 
-| Metric | Value |
-| --- | --- |
-| usable | 96.8% (30/31), stable across 4 runs |
-| critical fields | 99.2% |
-| amount accuracy | 100% |
-| schema-valid output | 31/31 |
-| unsafe writes (after guard) | 0 |
+| Metric                      | Value                               |
+| --------------------------- | ----------------------------------- |
+| usable                      | 96.8% (30/31), stable across 4 runs |
+| critical fields             | 99.2%                               |
+| amount accuracy             | 100%                                |
+| schema-valid output         | 31/31                               |
+| unsafe writes (after guard) | 0                                   |
 
 The one model failure is `gap-02` ("Amazon 1500"), which the guard turns into a
 clarifying question.

@@ -48,7 +48,7 @@ const describe = (decision: GuardDecision): string => {
   }
 };
 
-const main = async (): Promise<void> => {
+const main = (): void => {
   const args = parseArgs(process.argv.slice(2));
   const artifactPath = args.artifact ?? newestArtifact(args.dir);
   const artifact = JSON.parse(readFileSync(artifactPath, 'utf8')) as {
@@ -113,13 +113,19 @@ const main = async (): Promise<void> => {
   console.log(`would write:    ${wouldWrite}`);
   console.log(`would ask:      ${wouldAsk}`);
   console.log(`would reject:   ${wouldReject}`);
-  console.log(`UNSAFE WRITES:  ${unsafeWrites.length}${unsafeWrites.length ? ` (${unsafeWrites.join(', ')})` : ''}`);
-  console.log(`wrongly asked:  ${wrongRejects.length}${wrongRejects.length ? ` (${wrongRejects.join(', ')})` : ''}`);
+  console.log(
+    `UNSAFE WRITES:  ${unsafeWrites.length}${unsafeWrites.length ? ` (${unsafeWrites.join(', ')})` : ''}`
+  );
+  console.log(
+    `wrongly asked:  ${wrongRejects.length}${wrongRejects.length ? ` (${wrongRejects.join(', ')})` : ''}`
+  );
 
   if (unsafeWrites.length > 0) process.exit(1);
 };
 
-main().catch((error) => {
+try {
+  main();
+} catch (error) {
   console.error(error);
   process.exit(1);
-});
+}
