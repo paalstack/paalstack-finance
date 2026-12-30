@@ -23,6 +23,18 @@ import {
 export type AuthActionResult = { error: string } | undefined;
 
 /**
+ * Signup outcome, distinct from the other auth actions because a successful
+ * `signUp` call is not the same as a usable account.
+ *
+ * `needs_confirmation` means the account exists but Supabase issued a
+ * confirmation email and no session was created yet. Reporting that as a
+ * plain success is what made a fresh signup look like it worked and then fail
+ * at login with "Email not confirmed".
+ */
+export type SignupActionResult =
+  { error: string } | { status: 'signed_in' } | { status: 'needs_confirmation'; email: string };
+
+/**
  * Best-effort client IP for rate-limit keying. Trusts `x-forwarded-for` from
  * the platform's edge/proxy (Vercel and most hosts set this); falls back to
  * a shared bucket when absent (e.g. local dev without a proxy) rather than
@@ -50,6 +62,25 @@ const rateLimitOrError = async (
   return undefined;
 };
 
+/**
+ * Maps Supabase's auth errors to messages a user can act on. The raw strings
+ * ("Email not confirmed", "Invalid login credentials") are terse and, in the
+ * unconfirmed case, give no hint about what to do next.
+ */
+const describeSignInError = (message: string): string => {
+  const lower = message.toLowerCase();
+  if (lower.includes('email not confirmed')) {
+    return 'This account still needs email confirmation. Open the link we emailed you, then sign in.';
+  }
+  if (lower.includes('invalid login credentials')) {
+    return 'Wrong email or password. If you just signed up, confirm your email first.';
+  }
+  if (lower.includes('too many requests') || lower.includes('rate limit')) {
+    return 'Too many attempts. Wait a minute and try again.';
+  }
+  return message;
+};
+
 export const signInAction = async (input: LoginInput): Promise<AuthActionResult> => {
   const parsed = loginSchema.safeParse(input);
   if (!parsed.success) return { error: 'Invalid email or password' };
@@ -59,7 +90,7 @@ export const signInAction = async (input: LoginInput): Promise<AuthActionResult>
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signInWithPassword(parsed.data);
-  if (error) return { error: error.message };
+  if (error) return { error: describeSignInError(error.message) };
 
   if (data.user) {
     const profileError = await ensureProfile(supabase, data.user);
@@ -72,7 +103,7 @@ export const signInAction = async (input: LoginInput): Promise<AuthActionResult>
   return undefined;
 };
 
-export const signUpAction = async (input: SignupInput): Promise<AuthActionResult> => {
+export const signUpAction = async (input: SignupInput): Promise<SignupActionResult> => {
   const parsed = signupSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Invalid input' };
 
@@ -88,14 +119,27 @@ export const signUpAction = async (input: SignupInput): Promise<AuthActionResult
       emailRedirectTo: `${env.NEXT_PUBLIC_APP_URL}/auth/callback`,
     },
   });
-  if (error) return { error: error.message };
+  if (error) return { error: describeSignInError(error.message) };
+
+  // With email confirmation enabled, Supabase returns a user and no session.
+  // With it disabled, or for an already-registered address it will not reveal,
+  // the shapes differ — so decide from the session, not from `data.user`.
+  if (data.session) {
+    if (data.user) {
+      const profileError = await ensureProfile(supabase, data.user);
+      if (profileError)
+        logger.error(`[signUpAction] Failed to sync profile: ${profileError.message}`);
+      captureServerEvent(data.user.id, 'signup_completed', { userId: data.user.id });
+    }
+    revalidatePath('/', 'layout');
+    return { status: 'signed_in' };
+  }
 
   if (data.user) {
     captureServerEvent(data.user.id, 'signup_completed', { userId: data.user.id });
   }
 
-  revalidatePath('/', 'layout');
-  return undefined;
+  return { status: 'needs_confirmation', email: parsed.data.email };
 };
 
 export const forgotPasswordAction = async (

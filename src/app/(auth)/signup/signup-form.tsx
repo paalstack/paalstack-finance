@@ -2,14 +2,18 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Form, toast, TypographyP } from '@paalstack/react-ui';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { useSignup } from '@/features/auth';
 import { signupSchema, type SignupInput } from '@/lib/validations/auth';
 
+type PendingConfirmation = { email: string };
+
 export const SignupForm = () => {
-  const [success, setSuccess] = useState(false);
+  const router = useRouter();
+  const [pending, setPending] = useState<PendingConfirmation | null>(null);
   const { mutateAsync } = useSignup();
 
   const form = useForm<SignupInput>({
@@ -18,18 +22,35 @@ export const SignupForm = () => {
 
   const handleSubmit = async (data: SignupInput) => {
     try {
-      await mutateAsync(data);
-      setSuccess(true);
+      const result = await mutateAsync(data);
+
+      // A session means email confirmation is off and the account is already
+      // usable, so send them straight in. Otherwise be explicit that the
+      // account is not usable until the emailed link is opened — this is the
+      // step that used to fail silently.
+      if (result.status === 'signed_in') {
+        router.push('/dashboard');
+        router.refresh();
+        return;
+      }
+
+      setPending({ email: result.email });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to create account');
     }
   };
 
-  if (success) {
+  if (pending) {
     return (
-      <TypographyP className="text-center text-sm">
-        Check your email to confirm your account.
-      </TypographyP>
+      <div className="space-y-3">
+        <TypographyP className="text-center text-sm font-medium">
+          Check your email to confirm your account.
+        </TypographyP>
+        <TypographyP className="text-muted-foreground text-center text-sm">
+          We sent a confirmation link to {pending.email}. Open it, then sign in. Nothing arrives
+          within a few minutes? Check the spam folder, then try again.
+        </TypographyP>
+      </div>
     );
   }
 
