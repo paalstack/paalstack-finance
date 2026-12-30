@@ -28,7 +28,9 @@
     "db:seed": "tsx --env-file=.env src/lib/db/seed/index.ts",
     "clean": "rm -rf .next node_modules/.cache",
     "clean:all": "rm -rf .next node_modules pnpm-lock.yaml",
-    "voice:guard-check": "tsx --env-file-if-exists=.env.local scripts/voice-guard-check.ts"
+    "voice:guard-check": "tsx --env-file-if-exists=.env.local scripts/voice-guard-check.ts",
+    "voice:record-scaffold": "tsx scripts/voice-record-scaffold.ts",
+    "voice:record-eval": "tsx --env-file-if-exists=.env.local scripts/voice-record-eval.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.8",

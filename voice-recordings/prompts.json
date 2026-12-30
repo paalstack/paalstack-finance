@@ -1,0 +1,1205 @@
+{
+  "referenceDate": "2026-12-30",
+  "prompts": [
+    {
+      "id": "r-en-01",
+      "language": "en",
+      "condition": "quiet",
+      "say": "I bought groceries for 500 rupees.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "groceries",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 500
+      }
+    },
+    {
+      "id": "r-en-02",
+      "language": "en",
+      "condition": "quiet",
+      "say": "I spent 200 rupees on petrol.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "petrol",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 200
+      }
+    },
+    {
+      "id": "r-en-03",
+      "language": "en",
+      "condition": "street",
+      "say": "I paid 1,200 rupees for the electricity bill.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "electricity bill",
+        "payment_method": null,
+        "category": "Bills",
+        "amount": 1200
+      }
+    },
+    {
+      "id": "r-en-04",
+      "language": "en",
+      "condition": "street",
+      "say": "I spent 250 rupees on tea and snacks.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "tea and snacks",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 250
+      }
+    },
+    {
+      "id": "r-en-05",
+      "language": "en",
+      "condition": "vehicle",
+      "say": "Paid 450 at Saravana Stores for vegetables.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "Saravana Stores",
+        "item": "vegetables",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 450
+      }
+    },
+    {
+      "id": "r-en-06",
+      "language": "en",
+      "condition": "vehicle",
+      "say": "Gave 50 rupees cash to the auto driver.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "auto fare",
+        "payment_method": "cash",
+        "category": "Transport",
+        "amount": 50
+      }
+    },
+    {
+      "id": "r-en-07",
+      "language": "en",
+      "condition": "indoor-tv",
+      "say": "I received 50,000 rupees as salary.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 50000
+      }
+    },
+    {
+      "id": "r-en-08",
+      "language": "en",
+      "condition": "indoor-tv",
+      "say": "I spent 1,500 rupees on dinner yesterday.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-29",
+        "merchant": null,
+        "item": "dinner",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 1500
+      }
+    },
+    {
+      "id": "r-en-09",
+      "language": "en",
+      "condition": "quiet",
+      "say": "Spent 5k on flight tickets.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "flight tickets",
+        "payment_method": null,
+        "category": "Travel",
+        "amount": 5000
+      }
+    },
+    {
+      "id": "r-en-10",
+      "language": "en",
+      "condition": "street",
+      "say": "HDFC home loan EMI 22,000 debited.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "HDFC",
+        "item": "home loan EMI",
+        "payment_method": null,
+        "category": "EMI",
+        "amount": 22000
+      }
+    },
+    {
+      "id": "r-en-11",
+      "language": "en",
+      "condition": "vehicle",
+      "say": "I paid 20 dollars for coffee.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "USD",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "coffee",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 20
+      }
+    },
+    {
+      "id": "r-en-12",
+      "language": "en",
+      "condition": "indoor-tv",
+      "say": "Spent 12,000 rupees on baby diapers.",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "en",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "baby diapers",
+        "payment_method": null,
+        "category": "Baby",
+        "amount": 12000
+      }
+    },
+    {
+      "id": "r-ta-01",
+      "language": "ta",
+      "condition": "quiet",
+      "say": "நேற்று மளிகை சாமான் வாங்கினேன் ஐந்நூறு ரூபாய்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-29",
+        "merchant": null,
+        "item": "groceries",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 500
+      }
+    },
+    {
+      "id": "r-ta-02",
+      "language": "ta",
+      "condition": "quiet",
+      "say": "இருநூறு ரூபாய் பெட்ரோல் போட்டேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "petrol",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 200
+      }
+    },
+    {
+      "id": "r-ta-03",
+      "language": "ta",
+      "condition": "street",
+      "say": "ஆயிரத்து ஐந்நூறு ரூபாய் மளிகைக்கு செலவு",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "groceries",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 1500
+      }
+    },
+    {
+      "id": "r-ta-04",
+      "language": "ta",
+      "condition": "street",
+      "say": "மூவாயிரம் ரூபாய் வீட்டு வாடகை கொடுத்தேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "house rent",
+        "payment_method": null,
+        "category": "Others",
+        "amount": 3000
+      }
+    },
+    {
+      "id": "r-ta-05",
+      "language": "ta",
+      "condition": "vehicle",
+      "say": "நூறு ரூபாய் பால் வாங்கினேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "milk",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 100
+      }
+    },
+    {
+      "id": "r-ta-06",
+      "language": "ta",
+      "condition": "vehicle",
+      "say": "ஐம்பது ரூபாய் ஆட்டோக்கு குடுத்தேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "auto fare",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 50
+      }
+    },
+    {
+      "id": "r-ta-07",
+      "language": "ta",
+      "condition": "indoor-tv",
+      "say": "என் சம்பளம் ஐம்பதாயிரம் ரூபாய் வந்தது",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 50000
+      }
+    },
+    {
+      "id": "r-ta-08",
+      "language": "ta",
+      "condition": "indoor-tv",
+      "say": "ஆயிரம் ரூபாய் மருந்து வாங்கினேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "medicine",
+        "payment_method": null,
+        "category": "Medical",
+        "amount": 1000
+      }
+    },
+    {
+      "id": "r-ta-09",
+      "language": "ta",
+      "condition": "quiet",
+      "say": "இருபத்தைந்தாயிரம் ரூபாய் குழந்தை பிறந்த செலவு",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "baby expenses",
+        "payment_method": null,
+        "category": "Baby",
+        "amount": 25000
+      }
+    },
+    {
+      "id": "r-ta-10",
+      "language": "ta",
+      "condition": "street",
+      "say": "எண்ணூறு ரூபாய் மின்சார பில் கட்டினேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "electricity bill",
+        "payment_method": null,
+        "category": "Bills",
+        "amount": 800
+      }
+    },
+    {
+      "id": "r-ta-11",
+      "language": "ta",
+      "condition": "vehicle",
+      "say": "ஆயிரத்து இருநூறு ரூபாய் பஸ் டிக்கெட்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "bus ticket",
+        "payment_method": null,
+        "category": "Travel",
+        "amount": 1200
+      }
+    },
+    {
+      "id": "r-ta-12",
+      "language": "ta",
+      "condition": "indoor-tv",
+      "say": "அம்மாவுக்கு மூவாயிரம் ரூபாய் அனுப்பினேன்",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "ta",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "Amma",
+        "item": null,
+        "payment_method": null,
+        "category": "Others",
+        "amount": 3000
+      }
+    },
+    {
+      "id": "r-tan-01",
+      "language": "mixed",
+      "condition": "quiet",
+      "say": "Naan innikku petrol poda 200 ruba kuduthen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "petrol",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 200
+      }
+    },
+    {
+      "id": "r-tan-02",
+      "language": "mixed",
+      "condition": "street",
+      "say": "Yesterday dinner ku 1500 ruba spend pannen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-29",
+        "merchant": null,
+        "item": "dinner",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 1500
+      }
+    },
+    {
+      "id": "r-tan-03",
+      "language": "mixed",
+      "condition": "street",
+      "say": "Groceries ku 800 ruba selavu aachu",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "groceries",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 800
+      }
+    },
+    {
+      "id": "r-tan-04",
+      "language": "mixed",
+      "condition": "vehicle",
+      "say": "Auto ku 60 ruba kuduthen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "auto fare",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 60
+      }
+    },
+    {
+      "id": "r-tan-05",
+      "language": "mixed",
+      "condition": "vehicle",
+      "say": "Amma ku 3000 ruba anuppunen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "Amma",
+        "item": null,
+        "payment_method": null,
+        "category": "Others",
+        "amount": 3000
+      }
+    },
+    {
+      "id": "r-tan-06",
+      "language": "mixed",
+      "condition": "indoor-tv",
+      "say": "Salary 45000 ruba vandhathu",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 45000
+      }
+    },
+    {
+      "id": "r-tan-07",
+      "language": "mixed",
+      "condition": "indoor-tv",
+      "say": "Electricity bill ku 1100 ruba pay pannen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "electricity bill",
+        "payment_method": null,
+        "category": "Bills",
+        "amount": 1100
+      }
+    },
+    {
+      "id": "r-tan-08",
+      "language": "mixed",
+      "condition": "quiet",
+      "say": "Medicine ku 350 ruba spent pannen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "medicine",
+        "payment_method": null,
+        "category": "Medical",
+        "amount": 350
+      }
+    },
+    {
+      "id": "r-tan-09",
+      "language": "mixed",
+      "condition": "street",
+      "say": "Diapers ku 900 ruba selavu",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "diapers",
+        "payment_method": null,
+        "category": "Baby",
+        "amount": 900
+      }
+    },
+    {
+      "id": "r-tan-10",
+      "language": "mixed",
+      "condition": "vehicle",
+      "say": "Petrol 250 ruba poten",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "petrol",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 250
+      }
+    },
+    {
+      "id": "r-tan-11",
+      "language": "mixed",
+      "condition": "indoor-tv",
+      "say": "Ramesh kitta 5000 ruba vanginen",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "Ramesh",
+        "item": null,
+        "payment_method": null,
+        "category": "Others",
+        "amount": 5000
+      }
+    },
+    {
+      "id": "r-tan-12",
+      "language": "mixed",
+      "condition": "quiet",
+      "say": "Lunch ku 180 ruba",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "mixed",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "lunch",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 180
+      }
+    },
+    {
+      "id": "r-hi-01",
+      "language": "hi",
+      "condition": "quiet",
+      "say": "मैंने कल 300 रुपये में सब्ज़ी खरीदी",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-29",
+        "merchant": null,
+        "item": "vegetables",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 300
+      }
+    },
+    {
+      "id": "r-hi-02",
+      "language": "hi",
+      "condition": "street",
+      "say": "पेट्रोल के लिए दो सौ रुपये दिए",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "petrol",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 200
+      }
+    },
+    {
+      "id": "r-hi-03",
+      "language": "hi",
+      "condition": "street",
+      "say": "बिजली का बिल एक हज़ार दो सौ रुपये",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "electricity bill",
+        "payment_method": null,
+        "category": "Bills",
+        "amount": 1200
+      }
+    },
+    {
+      "id": "r-hi-04",
+      "language": "hi",
+      "condition": "vehicle",
+      "say": "ऑटो को पचास रुपये दिए",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "auto fare",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 50
+      }
+    },
+    {
+      "id": "r-hi-05",
+      "language": "hi",
+      "condition": "vehicle",
+      "say": "दूध के लिए साठ रुपये",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "milk",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 60
+      }
+    },
+    {
+      "id": "r-hi-06",
+      "language": "hi",
+      "condition": "indoor-tv",
+      "say": "मुझे पचास हज़ार रुपये सैलरी मिली",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 50000
+      }
+    },
+    {
+      "id": "r-hi-07",
+      "language": "hi",
+      "condition": "indoor-tv",
+      "say": "दवा के लिए आठ सौ रुपये खर्च हुए",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "medicine",
+        "payment_method": null,
+        "category": "Medical",
+        "amount": 800
+      }
+    },
+    {
+      "id": "r-hi-08",
+      "language": "hi",
+      "condition": "quiet",
+      "say": "डेढ़ हज़ार रुपये का डिनर",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "dinner",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 1500
+      }
+    },
+    {
+      "id": "r-hi-09",
+      "language": "hi",
+      "condition": "street",
+      "say": "बच्चे के डायपर पाँच सौ रुपये",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "diapers",
+        "payment_method": null,
+        "category": "Baby",
+        "amount": 500
+      }
+    },
+    {
+      "id": "r-hi-10",
+      "language": "hi",
+      "condition": "vehicle",
+      "say": "किराए के लिए दस हज़ार रुपये दिए",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "rent",
+        "payment_method": null,
+        "category": "Others",
+        "amount": 10000
+      }
+    },
+    {
+      "id": "r-hi-11",
+      "language": "hi",
+      "condition": "indoor-tv",
+      "say": "मम्मी को तीन हज़ार रुपये भेजे",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "Mummy",
+        "item": null,
+        "payment_method": null,
+        "category": "Others",
+        "amount": 3000
+      }
+    },
+    {
+      "id": "r-hi-12",
+      "language": "hi",
+      "condition": "quiet",
+      "say": "एक लाख पचास हज़ार रुपये की सैलरी",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "hi",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 150000
+      }
+    },
+    {
+      "id": "r-te-01",
+      "language": "te",
+      "condition": "quiet",
+      "say": "నిన్న పాలు కొన్నాను నూరు రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-29",
+        "merchant": null,
+        "item": "milk",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 100
+      }
+    },
+    {
+      "id": "r-te-02",
+      "language": "te",
+      "condition": "street",
+      "say": "పెట్రోల్ కి రెండు వందల రూపాయలు ఇచ్చాను",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "petrol",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 200
+      }
+    },
+    {
+      "id": "r-te-03",
+      "language": "te",
+      "condition": "street",
+      "say": "కూరగాయలు ఐదు వందల రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "vegetables",
+        "payment_method": null,
+        "category": "Groceries",
+        "amount": 500
+      }
+    },
+    {
+      "id": "r-te-04",
+      "language": "te",
+      "condition": "vehicle",
+      "say": "ఆటో కి యాభై రూపాయలు చెల్లించాను",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "auto fare",
+        "payment_method": null,
+        "category": "Transport",
+        "amount": 50
+      }
+    },
+    {
+      "id": "r-te-05",
+      "language": "te",
+      "condition": "vehicle",
+      "say": "కరెంట్ బిల్లు వెయ్యి రెండు వందల రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "electricity bill",
+        "payment_method": null,
+        "category": "Bills",
+        "amount": 1200
+      }
+    },
+    {
+      "id": "r-te-06",
+      "language": "te",
+      "condition": "indoor-tv",
+      "say": "నాకు యాభై వేల రూపాయల జీతం వచ్చింది",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 50000
+      }
+    },
+    {
+      "id": "r-te-07",
+      "language": "te",
+      "condition": "indoor-tv",
+      "say": "మందులకు ఎనిమిది వందల రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "medicine",
+        "payment_method": null,
+        "category": "Medical",
+        "amount": 800
+      }
+    },
+    {
+      "id": "r-te-08",
+      "language": "te",
+      "condition": "quiet",
+      "say": "భోజనానికి వెయ్యి ఐదు వందల రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "dinner",
+        "payment_method": null,
+        "category": "Food",
+        "amount": 1500
+      }
+    },
+    {
+      "id": "r-te-09",
+      "language": "te",
+      "condition": "street",
+      "say": "పిల్లల డైపర్లకు తొమ్మిది వందల రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "diapers",
+        "payment_method": null,
+        "category": "Baby",
+        "amount": 900
+      }
+    },
+    {
+      "id": "r-te-10",
+      "language": "te",
+      "condition": "vehicle",
+      "say": "అద్దెకు పది వేల రూపాయలు ఇచ్చాను",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "rent",
+        "payment_method": null,
+        "category": "Others",
+        "amount": 10000
+      }
+    },
+    {
+      "id": "r-te-11",
+      "language": "te",
+      "condition": "indoor-tv",
+      "say": "అమ్మకు మూడు వేల రూపాయలు పంపాను",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "expense",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": "Amma",
+        "item": null,
+        "payment_method": null,
+        "category": "Others",
+        "amount": 3000
+      }
+    },
+    {
+      "id": "r-te-12",
+      "language": "te",
+      "condition": "quiet",
+      "say": "జీతం లక్షన్నర రూపాయలు",
+      "expected": {
+        "is_transaction": true,
+        "needs_clarification": false,
+        "clarification_question": null,
+        "language": "te",
+        "type": "income",
+        "currency": "INR",
+        "date": "2026-12-30",
+        "merchant": null,
+        "item": "salary",
+        "payment_method": null,
+        "category": "Salary",
+        "amount": 150000
+      }
+    }
+  ]
+}

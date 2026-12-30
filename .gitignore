@@ -50,3 +50,8 @@ supabase/.temp/
 
 # Voice eval artifacts (run output, compared locally)
 .voice-eval
+
+# Voice recordings: audio is large and machine-local, but the prompt set and
+# the transcripts are the eval and belong in the repo.
+voice-recordings/audio
+voice-recordings/runs
