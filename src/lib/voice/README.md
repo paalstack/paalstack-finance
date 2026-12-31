@@ -85,6 +85,7 @@ outdoors.
 | quiet     | first memo (75s)  | 7     | 100%   | 7/7           | —     | 0             |
 | quiet     | second memo (49s) | 10    | 80%    | 8/10          | —     | 0             |
 | vehicle   | memo 4 (46s)      | 10    | 80%    | 8/10          | 50.2% | 1             |
+| indoor-tv | 10 files          | 10    | 70%    | 8/10          | 71.7% | 0             |
 
 Written text, 28 cases: 96.4% usable, amount 28/28, 0 wrong amounts.
 
@@ -108,6 +109,34 @@ recogniser is the binding constraint rather than the extractor:
   plausible whole number for the _transcript_ passes, because the guard's only
   evidence is the transcript. Recovering the spoken 250 needs the audio, not a
   better prompt.
+
+## The indoor-tv batch, and why 70% overstates it
+
+Ten separate files, one line each, TV playing in the room. 70% usable, exactly
+the PRD's floor, with 0 wrong amounts actually written.
+
+That last number is not a clean win, and the reason is worth reading before
+anyone quotes 70% anywhere.
+
+- **WER 71.7%**, masked 58.9%, literal 140.5%. A literal score above 100% means
+  the recogniser produced more tokens than the speaker said. It translated most
+  English lines into Telugu or Tamil script: "I spent 1,500 rupees on dinner
+  yesterday" came back as `ఇస్పెండ్ 1500 రూపిస్ అం డిన్నార్ ఇస్టేడీ`. Extraction
+  still recovered the amount and direction, which is why usable held up while
+  WER collapsed.
+- **One line was destroyed entirely.** "I paid 20 dollars for coffee" came back
+  as `நான் காபியில் 20 வணக்கம் கொடுக்கிறேன்`, the extractor returned no
+  transaction at all, and the guard rejected it. A rejection is the right answer
+  to unparseable input, and it is also a lost recording.
+- **The guard turned four bad amounts into questions.** 5,000 was heard as 5.5,
+  180 as 150, and two lines lost their direction marker entirely. The guard asked
+  on all four rather than writing them, which is why `wrong amounts` is 0 here
+  against 1 for the vehicle batch. **A 0 in that column means the guard caught
+  them, not that the recogniser was right.**
+- **The one real win is direction.** r-ta-10, `என் சம்பளம் ஐம்பதாயிரம் ரூபாய்
+வந்தது`, is the exact line class that failed in the first quiet memo: a salary
+  heard as a short number. Here the recogniser produced `50000` and the extractor
+  read it as income. That is the earlier fix holding under noise.
 
 The second quiet memo is the one that earned its keep. It found a guard hole that
 the first one missed entirely.
@@ -192,11 +221,12 @@ now cover two conditions: 17 quiet-room cases and 10 vehicle cases. Still not a
 validated accuracy number: one memo per condition is one speaker, one device and
 one vehicle.
 
-What is still missing, named rather than implied: the `street` and `indoor-tv`
-batches have zero recordings, and 30 of the 40 prompts have no audio. `indoor-tv`
-is worth prioritising over `street`, because competing speech damages a
-recogniser more than steady engine noise does, and this batch already shows the
-recogniser, not the extractor, is what fails outdoors.
+What is still missing, named rather than implied: the `street` batch has zero
+recordings and 20 of the 40 prompts have no audio. Three of four conditions now
+have a number, and the pattern across them is the finding: the extractor holds up
+(15 of 20 amounts recovered even where WER was 72%) and the recogniser is what
+degrades. `street` is the remaining unknown, and the least likely to surprise,
+since steady traffic noise damaged recognition less than a television did.
 
 Record the remaining lines one file per line, not one memo per batch:
 `python3 scripts/voice-ingest.py --condition <c> --position <n> <memo>` converts
