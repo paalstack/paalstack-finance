@@ -1,5 +1,6 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
 
+import { runWithRequestScope } from '@/lib/auth/request-scope';
 import { authenticateMcpRequest } from '@/lib/mcp/auth';
 import { createFinanceMcpServer } from '@/lib/mcp/server';
 import { logger } from '@/lib/utils/logger';
@@ -38,7 +39,7 @@ export const dynamic = 'force-dynamic';
  */
 const handler = createMcpHandler(
   (ctx) => {
-    const extra = ctx.authInfo?.extra as { userId?: string } | undefined;
+    const extra = ctx.authInfo?.extra as { userId?: string; tokenId?: string } | undefined;
     const userId = extra?.userId;
 
     /**
@@ -51,7 +52,11 @@ const handler = createMcpHandler(
       throw new Error('MCP handler reached without a verified identity');
     }
 
-    return createFinanceMcpServer({ userId, scopes: ctx.authInfo?.scopes ?? [] });
+    return createFinanceMcpServer({
+      userId,
+      tokenId: extra?.tokenId ?? '',
+      scopes: ctx.authInfo?.scopes ?? [],
+    });
   },
   {
     // 2025-era clients get the stateless fallback rather than a rejection: Claude
@@ -67,7 +72,35 @@ export const POST = async (request: Request): Promise<Response> => {
   if (!outcome.ok) return outcome.response;
 
   try {
-    return await handler.fetch(request, { authInfo: outcome.authInfo });
+    /**
+     * The request scope has to be established here, before the transport runs.
+     *
+     * The read tools take a `userId` and call Drizzle directly, so they never
+     * needed it. A write does not: `createTransactionAction` calls
+     * `assertAuthWrite()`, which calls `requireAuth()`, which resolves the caller
+     * from the request scope. Without this, an MCP write reached `requireAuth`,
+     * found no scope, fell through to the cookie client, and threw
+     * `UnauthorizedError` — the correct refusal, for the wrong reason, and one
+     * that would have become a cross-identity write the moment a browser cookie
+     * happened to be present.
+     *
+     * `verifiedBy: 'mcp-token'` is what makes the rest of the stack behave: it
+     * tells `requireAuth` there is no Supabase session, so `ensureProfile` is
+     * skipped and `currentSupabaseClient` refuses to build a client rather than
+     * borrowing a cookie. The scopes travel with it so a tool can check them.
+     *
+     * This was found by running the write against the real endpoint. The unit
+     * tests could not see it because they mock the action.
+     */
+    return await runWithRequestScope(
+      {
+        user: outcome.auth.user,
+        accessToken: null,
+        verifiedBy: 'mcp-token',
+        scopes: outcome.authInfo.scopes,
+      },
+      () => handler.fetch(request, { authInfo: outcome.authInfo })
+    );
   } catch (error) {
     // A failure inside a tool is reported to the client by the SDK as an
     // `isError` result. Reaching this catch means the transport itself broke, and

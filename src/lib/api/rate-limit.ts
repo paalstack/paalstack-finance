@@ -77,3 +77,23 @@ export const enforceRateLimit = (
     { status: 429, headers: { 'Retry-After': String(retryAfter) } }
   );
 };
+
+/**
+ * Consumes one unit of a budget without building a response.
+ *
+ * `enforceRateLimit` returns a `NextResponse`, which is right for a route handler
+ * and useless for an MCP tool: the tool has to throw so the SDK can turn it into
+ * an `isError` result. Both paths share the same `LIMITS` table through this
+ * function, so the REST surface and the MCP surface cannot drift to different
+ * ceilings for the same action.
+ *
+ * Returns the number of seconds to wait when the caller is over budget, or `null`
+ * when the call may proceed.
+ */
+export const consumeRateLimit = (userId: string, name: LimitName): number | null => {
+  const { limit, windowMs } = LIMITS[name];
+  const result = checkRateLimit(`api:${name}:${userId}`, limit, windowMs);
+
+  if (result.allowed) return null;
+  return Math.max(1, Math.ceil(result.retryAfterMs / 1000));
+};

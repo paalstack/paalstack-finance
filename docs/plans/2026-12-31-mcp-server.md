@@ -604,10 +604,39 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
     readable rather than silently ignoring `familyId` for one of its four outputs.
   - Not in scope here: the write tool (T7), which is why this server cannot move money even if it is
     deployed early.
-- [ ] **T7 (P1, human: ~4h / CC: ~2h)**, mcp, `add_transaction` with structured input, account-named read-back, required key
+- [x] **T7 (P1)**, mcp, `add_transaction` with structured input, account-named read-back, required key
   - Surfaced by: CEO critical finding C2, C3, C4, C5, guard is not an authorization control, re-extraction is waste, key was optional, account was unnamed
-  - Files: `src/lib/mcp/tools.ts`, `src/lib/mcp/tools.test.ts`
-  - Verify: missing key refused; fractional amount asks; confirmation names the account
+  - Files: `src/lib/mcp/write-tools.ts`, `src/lib/mcp/write-tools.test.ts`, `src/lib/mcp/server.ts`, `src/app/api/mcp/route.ts`, `scripts/verify-mcp-write.ts`
+  - Done: one tool, `add_transaction`, in a module of its own. `idempotencyKey` required; `write`
+    scope checked before anything else runs; the read-back names the account, the amount and the date;
+    the voice guard's thresholds imported rather than re-derived (`MAX_PLAUSIBLE_AMOUNT`,
+    `CONFIRMATION_THRESHOLD`, `INCOME_CONFIRMATION_THRESHOLD`); the write rate limit shared with REST
+    through a new `consumeRateLimit`; date defaults to today **in Asia/Kolkata**, not UTC, because
+    `toISOString()` would date a 02:00 IST transaction as yesterday.
+  - A read-only token does not see the tool at all: `tools/list` returns six, and a forced call is
+    `Tool add_transaction not found` (-32602). The scope check inside the tool is a second layer.
+  - Replay is detected by id, not by timing: the stored idempotency response names the row that was
+    originally written, so a match means the call returned it. Reporting a replay as a fresh write
+    would tell the user their balance moved twice.
+  - **Two defects found by running it, both invisible to the unit tests:**
+    - The MCP route never established a request scope. Read tools take a `userId` and call Drizzle
+      directly, so nothing noticed; a write goes through `createTransactionAction` ->
+      `assertAuthWrite` -> `requireAuth`, which resolves from the scope, found none, fell through to
+      the cookie client and threw `UnauthorizedError`. Fixed by wrapping `handler.fetch` in
+      `runWithRequestScope` with `verifiedBy: 'mcp-token'`. A route test now asserts the scope exists
+      at the moment the transport is entered, and was verified to fail when the fix is reverted.
+    - The tool returned `toolResult(payload)` while `server.ts` also wraps every tool's return value,
+      so `structuredContent` held a wrapper and `structuredContent.transaction` was undefined. It now
+      returns the plain payload.
+  - Verified end to end against production: 36 checks. Balance moved by exactly the amount and back;
+    the same key twice produced one row and a "already recorded" confirmation with no second balance
+    change; missing key, fractional amount, future date and a foreign account each refused without
+    moving the balance. Cleanup deletes by description as well as by id, because a run that throws
+    mid-write never records the id, and the first version of the script left a real ₹120 row behind
+    that way. Account restored to its exact starting balance.
+  - Tests: 33 tool, 7 server-gate, 10 route (2 new for the scope), 109 in `src/lib/mcp` total.
+  - Not exposed: `type: 'transfer'`. A transfer needs a second account and a read-back naming both
+    sides; the failure mode (wrong destination) is silent and expensive.
 - [ ] **T8 (P2, human: ~3h / CC: ~1h)**, mcp, Token management routes and CLI
   - Surfaced by: plan scope, minting needs a path that is not a `psql` prompt
   - Files: `src/app/api/mcp-tokens/route.ts`, `src/app/api/mcp-tokens/[id]/route.ts`, `scripts/mcp-token.ts`

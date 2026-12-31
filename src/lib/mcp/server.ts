@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/server';
 
+import { normaliseScopes, type McpPrincipal } from './tokens';
 import { createReadTools, toolResult, type FinanceTool } from './tools';
+import { canWrite, createWriteTools } from './write-tools';
 
 /**
  * Builds a fresh MCP server for one verified caller.
@@ -11,18 +13,37 @@ import { createReadTools, toolResult, type FinanceTool } from './tools';
  * shared between requests would leak one caller's identity into another's tool
  * call, and the leak would look like a data bug rather than an auth bug.
  *
- * Only read tools are registered here. The write tool lands in T7 with its own
- * scope check, and keeping it out until then means this server cannot move money
- * even if it is deployed early.
+ * A read-only token does not get the write tool registered at all. That is a
+ * second layer under `assertScope`, not a replacement for it: the tool checks the
+ * scope itself on every call, so a registration bug cannot become a write. The
+ * reason to gate here as well is that `tools/list` is what an assistant shows a
+ * user, and advertising a write capability the token cannot use invites the model
+ * to try it and fail in front of them.
  */
 
 export type McpServerIdentity = {
+  /** The verified user every tool is closed over. */
   userId: string;
+  /** The token that proved it, so a tool can attribute a write if it needs to. */
+  tokenId: string;
   scopes: string[];
 };
 
+/**
+ * The identity as the write path wants it.
+ *
+ * `normaliseScopes` rather than a cast: the scopes arrived over the wire and were
+ * already narrowed once, but re-narrowing here means a value that slipped through
+ * can only ever grant fewer rights, never more.
+ */
+const principalOf = (identity: McpServerIdentity): McpPrincipal => ({
+  tokenId: identity.tokenId,
+  userId: identity.userId,
+  scopes: normaliseScopes(identity.scopes),
+});
+
 /** Registers one tool definition on a server. */
-const register = (server: McpServer, tool: FinanceTool): void => {
+const register = (server: McpServer, tool: FinanceTool, mutating: boolean): void => {
   server.registerTool(
     tool.name,
     {
@@ -30,9 +51,13 @@ const register = (server: McpServer, tool: FinanceTool): void => {
       description: tool.description,
       inputSchema: tool.inputSchema,
       annotations: {
-        // Every tool here reads. Declaring it lets a client present the
-        // capability honestly instead of warning on each call.
-        readOnlyHint: true,
+        // Declared honestly per tool. A client uses this to decide whether to
+        // warn before calling, so claiming every tool is read-only would make the
+        // one write silent.
+        readOnlyHint: !mutating,
+        // `add_transaction` adds a row and shifts a balance but destroys nothing,
+        // so it is not destructive. A future delete tool would be.
+        destructiveHint: mutating ? false : undefined,
         // Nothing here reaches outside this database, so a client can tell the
         // user the assistant is not fetching from the web.
         openWorldHint: false,
@@ -42,15 +67,21 @@ const register = (server: McpServer, tool: FinanceTool): void => {
   );
 };
 
-/** A server carrying the six read tools, bound to one user. */
+/** A server carrying the tools this identity may use, bound to one user. */
 export const createFinanceMcpServer = (identity: McpServerIdentity): McpServer => {
   const server = new McpServer({
     name: 'paalstack-finance',
-    version: '0.1.0',
+    version: '0.2.0',
   });
 
   for (const tool of createReadTools(identity.userId)) {
-    register(server, tool);
+    register(server, tool, false);
+  }
+
+  if (canWrite(identity.scopes)) {
+    for (const tool of createWriteTools(principalOf(identity))) {
+      register(server, tool, true);
+    }
   }
 
   return server;

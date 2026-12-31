@@ -12,9 +12,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * test asserts the factory was never called rather than only checking the status.
  */
 
-const handlerFetchMock = vi.fn(
-  async () => new Response('{"jsonrpc":"2.0","id":1}', { status: 200 })
-);
+/**
+ * Records the request scope in effect at the moment the transport was entered.
+ *
+ * The write path (`createTransactionAction` -> `assertAuthWrite` -> `requireAuth`)
+ * resolves the caller from that scope. A route that delegates without one leaves
+ * every write unauthenticated, and the read tools would not notice because they
+ * take a userId directly. That is exactly the defect this variable exists to
+ * catch, and it was found by running a write, not by a unit test.
+ */
+let scopeAtFetch: ReturnType<typeof currentRequestScope> = undefined;
+
+const handlerFetchMock = vi.fn(async () => {
+  scopeAtFetch = currentRequestScope();
+  return new Response('{"jsonrpc":"2.0","id":1}', { status: 200 });
+});
 const factoryMock = vi.fn();
 
 vi.mock('@modelcontextprotocol/server', async () => {
@@ -44,6 +56,7 @@ vi.mock('@/lib/mcp/tokens', async () => {
   };
 });
 
+const { currentRequestScope } = await import('@/lib/auth/request-scope');
 const route = await import('./route');
 
 const mcpRequest = (headers: Record<string, string> = {}) =>
@@ -57,6 +70,7 @@ beforeEach(() => {
   handlerFetchMock.mockClear();
   factoryMock.mockClear();
   verifyTokenMock.mockReset();
+  scopeAtFetch = undefined;
 });
 
 describe('POST /api/mcp without credentials', () => {
@@ -116,6 +130,42 @@ describe('POST /api/mcp with a good token', () => {
     expect(call[1].authInfo).toMatchObject({
       extra: { userId: '11111111-1111-4111-8111-111111111111' },
     });
+  });
+
+  it('establishes a request scope before delegating, or every write is unauthenticated', async () => {
+    verifyTokenMock.mockResolvedValue({
+      ok: true,
+      principal: {
+        tokenId: '22222222-2222-4222-8222-222222222222',
+        userId: '11111111-1111-4111-8111-111111111111',
+        scopes: ['read', 'write'],
+      },
+    });
+
+    await route.POST(mcpRequest({ authorization: 'Bearer pfm_good' }));
+
+    expect(scopeAtFetch).toBeDefined();
+    expect(scopeAtFetch?.verifiedBy).toBe('mcp-token');
+    expect(scopeAtFetch?.user.id).toBe('11111111-1111-4111-8111-111111111111');
+    // No Supabase session exists behind an MCP token, and a null here is what
+    // stops `currentSupabaseClient` from quietly borrowing a cookie.
+    expect(scopeAtFetch?.accessToken).toBeNull();
+    expect(scopeAtFetch?.scopes).toEqual(['read', 'write']);
+  });
+
+  it('leaves no scope behind after the request, so the next one cannot inherit it', async () => {
+    verifyTokenMock.mockResolvedValue({
+      ok: true,
+      principal: {
+        tokenId: '22222222-2222-4222-8222-222222222222',
+        userId: '11111111-1111-4111-8111-111111111111',
+        scopes: ['read'],
+      },
+    });
+
+    await route.POST(mcpRequest({ authorization: 'Bearer pfm_good' }));
+
+    expect(currentRequestScope()).toBeUndefined();
   });
 });
 
