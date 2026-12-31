@@ -541,10 +541,24 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
   - Done (commit `f5175a8`): `verifiedBy` discriminator, nullable `accessToken`, `withUser` scopes unconditionally, `currentSupabaseClient` throws only for an `mcp-token` scope, `ensureProfile` skipped for one. `src/lib/supabase/server.ts` needed no change.
   - The cookie-vs-token test exists and passes. It caught a bug in the first version of the guard: that version threw for any scope without a token, which would have broken every cookie-authenticated REST request.
   - Not done here, by decision: the `getFamilyMembership` refactor. T5's token lookup is its own Drizzle query instead.
-- [ ] **T4 (P1, human: ~1h / CC: ~30min)**, db, Add `mcp_tokens` as migration 0016 with scopes and a mandatory expiry
+- [ ] **T4 (P1)**, db, Add `mcp_tokens` as migration 0016 with scopes and a mandatory expiry
   - Surfaced by: CEO outside voice findings 5 and 20, no scopes, nullable expiry, self-minting RLS insert policy
   - Files: `src/lib/db/schema/mcp-tokens.ts`, `src/lib/db/migrations/0016_mcp_tokens.sql`
   - Verify: journal index 16 present; RLS has select-own only, no insert policy
+  - Built and proven on a scratch Postgres, **not applied to Supabase**: migration `0016_mcp_tokens` plus
+    `0017_mcp_tokens_scopes_not_empty`. The Supabase project's `DATABASE_URL` is the `app_finance`
+    role on the transaction pooler, which cannot create a schema or read `drizzle`; migrations there
+    need the `postgres` role on port 5432 and that password is not on this machine. The management
+    token at `~/.config/supabase/access-token` returns 401. Applying it needs the database password
+    from the Supabase dashboard.
+  - A constraint bug was found by testing rather than by reading: `array_length(scopes, 1) >= 1`
+    accepts `ARRAY[]::text[]`, because `array_length` returns NULL for an empty array and a CHECK that
+    evaluates to NULL passes. An empty-scope token would have been stored and looked valid. `0017`
+    replaces it with `cardinality(scopes) >= 1`.
+  - Proven on a scratch cluster: all 18 migrations apply from empty; default scope is `{read}`;
+    empty and unknown scopes, blank name, null expiry and duplicate hash are each rejected by the
+    database; `authenticated` cannot insert a token (no INSERT policy, permission denied);
+    SELECT-own returns exactly the caller's row; deleting a profile cascades its tokens away.
 - [ ] **T5 (P1, human: ~3h / CC: ~1h)**, mcp, Token mint and verify with scope checks
   - Surfaced by: CEO outside voice finding 5, one token granting read plus write is the highest-value target in the product
   - Files: `src/lib/mcp/tokens.ts`, `src/lib/mcp/tokens.test.ts`

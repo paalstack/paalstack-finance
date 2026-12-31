@@ -1,0 +1,2 @@
+ALTER TABLE "mcp_tokens" DROP CONSTRAINT "mcp_tokens_scopes_not_empty";--> statement-breakpoint
+ALTER TABLE "mcp_tokens" ADD CONSTRAINT "mcp_tokens_scopes_not_empty" CHECK (cardinality("mcp_tokens"."scopes") >= 1);

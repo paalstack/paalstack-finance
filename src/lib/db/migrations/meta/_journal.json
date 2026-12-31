@@ -113,6 +113,20 @@
       "when": 1798616371056,
       "tag": "0015_eminent_gladiator",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798721192735,
+      "tag": "0016_mcp_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798721563742,
+      "tag": "0017_mcp_tokens_scopes_not_empty",
+      "breakpoints": true
     }
   ]
 }
