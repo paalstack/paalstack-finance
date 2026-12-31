@@ -1,4 +1,9 @@
-import { amountIsNumberFragment, checkAmountSupported, numberParts } from './amount-check';
+import {
+  amountIsNumberFragment,
+  checkAmountSupported,
+  numberParts,
+  spokenNumbers,
+} from './amount-check';
 
 import type { VoiceExtraction } from './schema';
 
@@ -25,6 +30,7 @@ export type GuardReason =
   | 'not_a_transaction'
   | 'missing_amount'
   | 'unsupported_amount'
+  | 'unverifiable_amount'
   | 'fragmented_amount'
   | 'missing_direction'
   | 'ambiguous_direction'
@@ -271,6 +277,34 @@ export const guardExtraction = ({
       action: 'ask',
       reason: 'fractional_amount',
       question: `I heard ${formatAmount(extraction)}, which has paise. Was that ${Math.round(extraction.amount).toLocaleString('en-IN')}?`,
+    };
+  }
+
+  /**
+   * An amount the transcript cannot account for at all.
+   *
+   * `checkAmountSupported` returns supported when it finds no number to compare
+   * against, on the reasoning that `missing_amount` owns the numberless case.
+   * That reasoning holds only while the extracted amount is null. When the
+   * transcript has no number anywhere and the extractor returned one anyway, the
+   * figure is not a misreading of a spoken number, it is an invention, and
+   * nothing downstream can catch it because there is nothing to contradict.
+   *
+   * This is not hypothetical. The street batch produced exactly that: "ஆயிரம்
+   * ரூபாய் மருந்து வாங்கினேன்" (a thousand rupees of medicine) was recognised as
+   * "ஆயரும் ரூபாய் ...", where ஆயிரம் (thousand) became a non-word. The
+   * transcript still named rupees, the extractor returned 6, the support check
+   * found no numbers and passed it, and 6 rupees of medicine was written.
+   *
+   * A currency word with no number beside it is the signature: the speaker named
+   * money and the recogniser ate the figure. Asking is the only honest answer,
+   * because the guard's evidence is the transcript and the figure is not in it.
+   */
+  if (spokenNumbers(utterance).length === 0) {
+    return {
+      action: 'ask',
+      reason: 'unverifiable_amount',
+      question: `I heard ${formatAmount(extraction)} but not the number you said. How much was it?`,
     };
   }
 

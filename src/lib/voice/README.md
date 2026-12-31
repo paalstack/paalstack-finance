@@ -86,6 +86,7 @@ outdoors.
 | quiet     | second memo (49s) | 10    | 80%    | 8/10          | —     | 0             |
 | vehicle   | memo 4 (46s)      | 10    | 80%    | 8/10          | 50.2% | 1             |
 | indoor-tv | 10 files          | 10    | 70%    | 8/10          | 71.7% | 0             |
+| street    | 10 files          | 10    | 90%    | 9/10          | 53.6% | 1             |
 
 Written text, 28 cases: 96.4% usable, amount 28/28, 0 wrong amounts.
 
@@ -109,6 +110,40 @@ recogniser is the binding constraint rather than the extractor:
   plausible whole number for the _transcript_ passes, because the guard's only
   evidence is the transcript. Recovering the spoken 250 needs the audio, not a
   better prompt.
+
+## The street batch, and the hole it found
+
+Ten files, one line each, recorded on the street. 90% usable, amount intact 9/10,
+WER 53.6%. The best outdoor number so far, and it needed no tuning: the
+recogniser handled steady traffic noise better than it handled a television,
+which is what the indoor-tv result predicted.
+
+Two things from this batch matter more than the 90%.
+
+**The guard wrote a number that was not said, and nothing caught it.**
+"ஆயிரம் ரூபாய் மருந்து வாங்கினேன்" (a thousand rupees of medicine) was recognised
+as "ஆயரும் ரூபாய் ...", where ஆயிரம் (thousand) became a non-word. The transcript
+therefore named rupees and carried no figure at all. The extractor returned 6.
+`checkAmountSupported` found no number to compare against and passed it, on the
+reasoning that a numberless transcript is `missing_amount`'s problem, and 6
+rupees of medicine was written.
+
+That reasoning holds only while the extracted amount is null. When the transcript
+has no number anywhere and the extractor returns one anyway, the figure is not a
+misreading, it is an invention, and no downstream check can contradict it because
+there is nothing there. The guard now refuses that shape with a new reason,
+`unverifiable_amount`, and asks. It is the same failure class as the vehicle
+batch's 29-for-250, with a different cause: there the transcript held a wrong
+number, here it held no number.
+
+**One amount is still lost in a way the guard cannot see.**
+"Electricity bill ku 1100 ruba pay pannen" was recognised as
+`எலைக்ஸிட்டிரி பிள்ளுக்கு ஆயிருத்தினூரு ரூபா` — the Tamil number word for 1100
+where 1100 was never spoken as digits. The extractor still returned 1100, which
+is correct, but it got there by reading a Tamil number word rather than a digit,
+and a recognition failure on that word would have been invisible. It happens to
+have survived. That is luck, not a guarantee, and it is why numbers intact is
+9/10 rather than 10/10.
 
 ## The indoor-tv batch, and why 70% overstates it
 
@@ -221,12 +256,13 @@ now cover two conditions: 17 quiet-room cases and 10 vehicle cases. Still not a
 validated accuracy number: one memo per condition is one speaker, one device and
 one vehicle.
 
-What is still missing, named rather than implied: the `street` batch has zero
-recordings and 20 of the 40 prompts have no audio. Three of four conditions now
-have a number, and the pattern across them is the finding: the extractor holds up
-(15 of 20 amounts recovered even where WER was 72%) and the recogniser is what
-degrades. `street` is the remaining unknown, and the least likely to surprise,
-since steady traffic noise damaged recognition less than a television did.
+What is still missing, named rather than implied: 10 of the 40 prompts have no
+audio, and every number here rests on one speaker, one phone and one recording
+session per condition. All four conditions now have a figure, and the pattern
+across them is the finding: the extractor holds up (24 of 30 amounts recovered
+even at 72% WER) and the recogniser is what degrades. Noise type matters less
+than expected. The TV batch is the worst at 70%, and competing speech is the
+reason.
 
 Record the remaining lines one file per line, not one memo per batch:
 `python3 scripts/voice-ingest.py --condition <c> --position <n> <memo>` converts

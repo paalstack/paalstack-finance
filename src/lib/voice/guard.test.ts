@@ -254,6 +254,48 @@ describe('fragmented amount', () => {
   });
 });
 
+describe('unverifiable amount', () => {
+  it('asks when the transcript has a rupee word but no number at all', () => {
+    // The street recording. ஆயிரம் (thousand) was recognised as ஆயரும், which is
+    // not a word, so the transcript names rupees and carries no figure. The
+    // extractor returned 6, the support check found nothing to contradict and
+    // passed it, and 6 rupees of medicine would have been written.
+    const decision = guardExtraction({
+      utterance: 'ஆயரும் ரூபாய் மருந்து வாங்கினேன்',
+      extraction: extraction({
+        amount: 6,
+        item: 'medicine',
+        category: 'Health',
+        original_transcript: 'ஆயரும் ரூபாய் மருந்து வாங்கினேன்',
+      }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('ask');
+    expect((decision as { reason: GuardReason }).reason).toBe('unverifiable_amount');
+  });
+
+  it('does not fire when the transcript does carry a number', () => {
+    // The rule must not swallow the ordinary path, where the amount is supported.
+    const decision = guardExtraction({
+      utterance: 'spent 200 on petrol',
+      extraction: extraction({ amount: 200 }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('write');
+  });
+
+  it('leaves the numberless case to missing_amount', () => {
+    // amount null means the extractor admitted it did not know. That is a
+    // different failure from inventing a figure, and it has its own question.
+    const decision = guardExtraction({
+      utterance: 'I bought some medicine',
+      extraction: extraction({ amount: null, item: 'medicine', category: 'Health' }),
+      today: TODAY,
+    });
+    expect((decision as { reason: GuardReason }).reason).toBe('missing_amount');
+  });
+});
+
 describe('buildConfirmationUtterance', () => {
   it('reads the amount and payee back', () => {
     const line = buildConfirmationUtterance(
