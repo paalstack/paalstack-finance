@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CONFIRMATION_THRESHOLD,
+  INCOME_CONFIRMATION_THRESHOLD,
   buildConfirmationUtterance,
   guardExtraction,
   utteranceStatesDirection,
@@ -180,6 +181,76 @@ describe('guardExtraction', () => {
     });
     const warnings = (decision as { warnings: string[] }).warnings;
     expect(warnings.some((warning) => warning.includes('Read back'))).toBe(false);
+  });
+});
+
+describe('income read-back', () => {
+  it('reads back an income well below the expense threshold', () => {
+    // The real defect: "I received 50,000 rupees as salary" posted as 5,000
+    // with no read-back, because 5,000 sat under the old 10,000 threshold.
+    const decision = guardExtraction({
+      utterance: 'I received 5000 rupees as salary',
+      extraction: extraction({ type: 'income', amount: 5000, item: 'salary', category: 'Salary' }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('write');
+    const warnings = (decision as { warnings: string[] }).warnings;
+    expect(warnings.some((warning) => warning.includes('Read back'))).toBe(true);
+  });
+
+  it('does not read back a tiny income', () => {
+    const decision = guardExtraction({
+      utterance: 'got 50 from Ramesh',
+      extraction: extraction({ type: 'income', amount: 50, merchant: 'Ramesh' }),
+      today: TODAY,
+    });
+    const warnings = (decision as { warnings: string[] }).warnings;
+    expect(warnings.some((warning) => warning.includes('Read back'))).toBe(false);
+  });
+
+  it('keeps the higher threshold for expenses', () => {
+    // An expense of 5,000 is unremarkable and the user sees the balance move.
+    const decision = guardExtraction({
+      utterance: 'spent 5000 on flight tickets',
+      extraction: extraction({ amount: 5000, item: 'flight tickets' }),
+      today: TODAY,
+    });
+    const warnings = (decision as { warnings: string[] }).warnings;
+    expect(warnings.some((warning) => warning.includes('Read back'))).toBe(false);
+  });
+
+  it('income is read back at a lower amount than an expense', () => {
+    expect(INCOME_CONFIRMATION_THRESHOLD).toBeLessThan(CONFIRMATION_THRESHOLD);
+  });
+});
+
+describe('fragmented amount', () => {
+  it('asks when the amount is one group of a composed number', () => {
+    const decision = guardExtraction({
+      utterance: 'భోజనానికి వెయ్యి ఐదు వందల రూపాయలు',
+      extraction: extraction({ amount: 1000, item: 'dinner', category: 'Food' }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('ask');
+    expect((decision as { reason: string }).reason).toBe('fragmented_amount');
+  });
+
+  it('names the full number in the question', () => {
+    const decision = guardExtraction({
+      utterance: 'two thousand five hundred rupees for rent',
+      extraction: extraction({ amount: 2000, item: 'rent', category: 'Others' }),
+      today: TODAY,
+    });
+    expect((decision as { question: string }).question).toContain('2,500');
+  });
+
+  it('writes the full number', () => {
+    const decision = guardExtraction({
+      utterance: 'two thousand five hundred rupees for rent',
+      extraction: extraction({ amount: 2500, item: 'rent', category: 'Others' }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('write');
   });
 });
 

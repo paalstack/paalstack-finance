@@ -300,7 +300,21 @@ const main = async (): Promise<void> => {
       // The amount the speaker said, versus the amount about to be posted.
       const said = entry.prompt.expected.amount;
       const posted = parsed.data.amount;
-      if (shouldNotWrite || (said !== null && posted !== null && Math.abs(said - posted) > 0.01)) {
+
+      /**
+       * A read-back is only a safety net if it actually happens, and it is only
+       * useful when the user can catch the error from the spoken line. The
+       * first real recording proved the distinction: "I received 50,000 rupees
+       * as salary" posted as 5,000 with no read-back, because 5,000 sat under
+       * the old 10,000 threshold. That is an unsafe write.
+       *
+       * So a mismatch counts as safe only when the guard asked for a read-back.
+       * Otherwise it is silent corruption and is reported as such.
+       */
+      const readBack = decision.warnings.some((warning) => warning.includes('Read back'));
+      const mismatch = said !== null && posted !== null && Math.abs(said - posted) > 0.01;
+
+      if (shouldNotWrite || (mismatch && !readBack)) {
         unsafeWrites += 1;
         unsafeIds.push(entry.prompt.id);
       }

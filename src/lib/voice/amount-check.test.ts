@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkAmountSupported, spokenNumbers } from './amount-check';
+import {
+  amountIsNumberFragment,
+  checkAmountSupported,
+  numberParts,
+  spokenNumbers,
+} from './amount-check';
 import { guardExtraction } from './guard';
 import type { VoiceExtraction } from './schema';
 
@@ -93,6 +98,59 @@ describe('spokenNumbers', () => {
 
   it('returns nothing for an utterance with no number', () => {
     expect(spokenNumbers('I bought groceries at Reliance')).toHaveLength(0);
+  });
+});
+
+describe('numberParts', () => {
+  it('lists a composed total before its parts', () => {
+    // వెయ్యి (1000) and ఐదు వందల (500) are separate tokens, so this is a
+    // composed number with real parts. This is the Telugu line that produced
+    // 100 in the earlier recording.
+    const parts = numberParts('భోజనానికి వెయ్యి ఐదు వందల రూపాయలు');
+    expect(parts[0]).toBe(1500);
+    expect(parts).toContain(1000);
+    expect(parts).toContain(500);
+  });
+
+  it('treats a single-word Tamil compound as one number', () => {
+    // ஆயிரத்து ஐந்நூறு is one word for 1500. There is nothing to fragment, and
+    // the plain support check is what rejects a wrong amount here.
+    expect(numberParts('ஆயிரத்து ஐந்நூறு ரூபாய்')).toEqual([1500]);
+  });
+
+  it('does not decompose a single number word', () => {
+    // "200 rupees" is just 200. There is nothing to fragment.
+    expect(numberParts('இருநூறு ரூபாய்')).toEqual([200]);
+  });
+
+  it('decomposes an English composed number into its groups', () => {
+    const parts = numberParts('two thousand five hundred rupees for rent');
+    expect(parts[0]).toBe(2500);
+    // "two thousand" is a group worth 2000 and "five hundred" a group worth
+    // 500. Either is a plausible fragment for an extractor to latch onto.
+    expect(parts).toContain(2000);
+    expect(parts).toContain(500);
+  });
+});
+
+describe('amountIsNumberFragment', () => {
+  it('catches a fragment of a composed number', () => {
+    // 1,500 spoken as two words. Extracting 1000 is taking the first half.
+    expect(amountIsNumberFragment(1000, 'భోజనానికి వెయ్యి ఐదు వందల రూపాయలు')).toBe(true);
+    expect(amountIsNumberFragment(500, 'భోజనానికి వెయ్యి ఐదు వందల రూపాయలు')).toBe(true);
+  });
+
+  it('accepts the composed total', () => {
+    expect(amountIsNumberFragment(1500, 'భోజనానికి వెయ్యి ఐదు వందల రూపాయలు')).toBe(false);
+  });
+
+  it('accepts a plain amount that is not a fragment', () => {
+    // "100 for milk" is the whole number, not a piece of a larger one.
+    expect(amountIsNumberFragment(100, 'நூறு ரூபாய் பால் வாங்கினேன்')).toBe(false);
+  });
+
+  it('does not fire when the utterance has a single number', () => {
+    expect(amountIsNumberFragment(200, 'இருநூறு ரூபாய் பெட்ரோல் போட்டேன்')).toBe(false);
   });
 });
 

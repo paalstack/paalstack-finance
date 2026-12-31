@@ -364,6 +364,94 @@ export const spokenNumbers = (utterance: string): SpokenNumber[] => {
   });
 };
 
+/**
+ * Splits a spoken number into the parts it was composed from.
+ *
+ * "one thousand five hundred" is 1500 and also a mention of 1000 and 500. When
+ * an extractor returns 100 for that phrase, it has picked one fragment of the
+ * number rather than invented a value, and the plain support check cannot see
+ * it because no fragment equals 100 either.
+ *
+ * This is not academic. The first real recording produced exactly that: the
+ * Tamil line "ஆயிரத்து ஐந்நூறு ரூபாய்" (one thousand five hundred) came back as
+ * 100, with the amount passing every other guard because 100 is positive,
+ * plausible and, on its own, entirely unremarkable.
+ *
+ * Returns the composed total first, then its parts.
+ */
+export const numberParts = (utterance: string): number[] => {
+  const text = utterance.toLowerCase();
+  const found: number[] = [];
+  let remaining = text;
+
+  // Compound words first, so a whole phrase is not broken into fragments.
+  const compounds: { word: string; value: number }[] = COMPOUNDS.flatMap((entry) =>
+    entry.words.map((word) => ({ word, value: entry.value }))
+  );
+
+  for (const { word, value } of compounds) {
+    if (remaining.includes(word)) {
+      found.push(value);
+      remaining = remaining.split(word).join(' ');
+    }
+  }
+
+  const tokens = tokenise(remaining);
+  if (tokens.length === 0) return [...new Set(found)].sort((a, b) => b - a);
+
+  /**
+   * Walk the tokens and record every composed group, not just the final total.
+   *
+   * "five hundred" is one group worth 500, and a group is exactly what an
+   * extractor picks up when it reads half a number. Reporting only the total
+   * would make 500 invisible and let it post as the amount.
+   */
+  let total = 0;
+  let current = 0;
+  let fraction: number | null = null;
+
+  for (const token of tokens) {
+    if (token.kind === 'fraction') {
+      fraction = token.value;
+      continue;
+    }
+    if (token.kind === 'unit') {
+      current += token.value;
+      fraction = null;
+      continue;
+    }
+
+    // `??` is wrong here on purpose: a zero current means no unit was stated,
+    // which must fall through to the fraction and then to one.
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+    const base = current || fraction || 1;
+    const group = base * token.value;
+    found.push(group);
+    if (token.value >= 1_000) {
+      total += group;
+      current = 0;
+    } else {
+      current = group;
+    }
+    fraction = null;
+  }
+
+  found.push(total + current);
+
+  return [...new Set(found.filter((value) => value > 0))].sort((a, b) => b - a);
+};
+
+export const amountIsNumberFragment = (amount: number, utterance: string): boolean => {
+  const parts = numberParts(utterance);
+  if (parts.length < 2) return false;
+
+  const total = parts[0];
+  if (total === undefined) return false;
+  if (Math.abs(total - amount) <= TOLERANCE) return false;
+
+  return parts.some((part) => Math.abs(part - amount) <= TOLERANCE);
+};
+
 export type AmountSupport =
   { supported: true; matched: SpokenNumber } | { supported: false; heard: SpokenNumber[] };
 

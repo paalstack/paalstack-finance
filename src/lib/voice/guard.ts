@@ -1,4 +1,4 @@
-import { checkAmountSupported } from './amount-check';
+import { amountIsNumberFragment, checkAmountSupported, numberParts } from './amount-check';
 
 import type { VoiceExtraction } from './schema';
 
@@ -25,6 +25,7 @@ export type GuardReason =
   | 'not_a_transaction'
   | 'missing_amount'
   | 'unsupported_amount'
+  | 'fragmented_amount'
   | 'missing_direction'
   | 'ambiguous_direction'
   | 'implausible_amount'
@@ -37,6 +38,22 @@ export type GuardReason =
  * silently posted one is not.
  */
 export const CONFIRMATION_THRESHOLD = 10_000;
+
+/**
+ * Income is read back from a much lower amount, and the reason is measured
+ * rather than guessed.
+ *
+ * In the first real recording, every expense line passed and every income line
+ * failed. "I received 50,000 rupees as salary" posted as 5,000. The number was
+ * supported (the recogniser dropped a zero, so "5000" was genuinely in the
+ * transcript) and 5,000 is under the old 10,000 threshold, so nothing asked.
+ *
+ * Expenses are self-correcting: the user sees the balance fall and notices.
+ * A short income is not: nobody checks a salary credit that looks plausible,
+ * and the error surfaces weeks later at month end with no way to trace it. So
+ * income gets read back at any amount a person would notice.
+ */
+export const INCOME_CONFIRMATION_THRESHOLD = 1_000;
 
 /**
  * Verbs that state a direction on their own. Used to decide whether a bare
@@ -208,6 +225,23 @@ export const guardExtraction = ({
   }
 
   /**
+   * The amount must be the number the speaker said, not a piece of it.
+   *
+   * "ஆயிரத்து ஐந்நூறு ரூபாய்" is one thousand five hundred. The extractor
+   * returned 100, which is a fragment of the number rather than a guess at it,
+   * and the support check passes 100 only because 100 is also spoken inside
+   * 1500. Posting it would record a 1,500 expense as 100.
+   */
+  if (amountIsNumberFragment(extraction.amount, utterance)) {
+    const total = numberParts(utterance)[0] ?? extraction.amount;
+    return {
+      action: 'ask',
+      reason: 'fragmented_amount',
+      question: `I heard ${formatAmount(extraction)} but the amount sounds like ${total.toLocaleString('en-IN')}. Which is right?`,
+    };
+  }
+
+  /**
    * The amount must be traceable to a number the speaker actually said.
    *
    * The real recording produced 100 for "one thousand five hundred", 1000 for
@@ -296,7 +330,9 @@ export const guardExtraction = ({
     warnings.push('No category matched; the transaction will be filed under Others.');
   }
 
-  if (extraction.amount >= CONFIRMATION_THRESHOLD) {
+  const threshold =
+    extraction.type === 'income' ? INCOME_CONFIRMATION_THRESHOLD : CONFIRMATION_THRESHOLD;
+  if (extraction.amount >= threshold) {
     warnings.push(`Read back to the user before it is trusted: ${formatAmount(extraction)}.`);
   }
 

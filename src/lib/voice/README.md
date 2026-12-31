@@ -76,26 +76,49 @@ the corpus and recording them, not a rewrite.
 
 ## Current results
 
-Measured on the in-scope set, four consecutive runs on
-`nvidia/nemotron-3-ultra-550b-a55b:free`:
+Two real recordings so far, both in a quiet room, scored on the in-scope set.
 
-| Metric                    | Written text (28 cases)             | Real speech (7 cases) |
-| ------------------------- | ----------------------------------- | --------------------- |
-| usable                    | 96.4% (27/28), stable across 4 runs | 100% (7/7)            |
-| amount correct            | 100% (28/28)                        | 100% (7/7)            |
-| unsafe writes after guard | 0                                   | 0                     |
+| Recording         | Cases | usable | amount | unsafe writes            |
+| ----------------- | ----- | ------ | ------ | ------------------------ |
+| first memo (75s)  | 7     | 100%   | 7/7    | 0                        |
+| second memo (49s) | 10    | 80%    | 8/10   | 0 (was 1 before the fix) |
 
-The real-speech set is 7 cases because that is how many in-scope lines were in
-the one recording, and because two pairs of lines were read without a pause and
-merged into single segments. Seven cases cannot distinguish 90% from 100%; treat
-that column as "nothing is broken yet", not as an accuracy figure.
+Written text, 28 cases: 96.4% usable, amount 28/28, 0 unsafe writes.
 
-The single text failure is `gap-02` ("Amazon 1500"), where the model guesses
-`type: expense` on an utterance that never states a direction. The guard turns
-that into a clarifying question, which is why it is 0 unsafe writes and not a
-ledger corruption.
+The second memo is the one that earned its keep. It found a guard hole that the
+first one missed entirely.
 
-## Two failure modes this harness found that no amount of prompting fixed
+## The finding that mattered: every failure was income
+
+Second memo, ten lines, all in scope:
+
+| Type    | Cases | Passed |
+| ------- | ----- | ------ |
+| expense | 8     | 8      |
+| income  | 2     | 0      |
+
+Not a coincidence and not a model quirk. Both income lines failed the same way:
+
+| Said                                 | Recogniser heard         | Posted as |
+| ------------------------------------ | ------------------------ | --------- |
+| "I received 50,000 rupees as salary" | "I received 5000 rupees" | 5,000     |
+| "Salary 45000 ruba vandhathu"        | "சேலரி 45.5 ரூபா வந்தது" | 45.5      |
+
+The first one was an **unsafe write**: 5,000 is a number the transcript
+genuinely contains, and it sat under the old 10,000 read-back threshold, so
+nothing asked. A salary recorded 45,000 short, silently.
+
+That asymmetry is now encoded rather than described. An expense error is
+self-correcting because the user watches the balance fall. A short income is
+not: nobody double-checks a salary credit that looks plausible, and the error
+surfaces at month end with nothing to trace it to. So income is read back from
+₹1,000, expenses from ₹10,000.
+
+The second one is caught by a separate rule. 45.5 is a fractional amount, which
+in a ledger of rupees and paise means a misread number, not a real one, so the
+guard asks.
+
+## Two failure modes this harness found## Two failure modes this harness found that no amount of prompting fixed
 
 **1. A spoken number word at the wrong magnitude.** From the first recording:
 
@@ -110,7 +133,13 @@ an amount was positive and plausible. Plausibility is not support. Now
 `amount-check.ts` re-derives the numbers the speaker could have said and refuses
 a write that matches none of them, naming what it did hear instead.
 
-**2. A provider failure scored as a model failure.** A scoped run reported 85.7%
+**2. A number that is a fragment of the number spoken.** "Two thousand five
+hundred" is 2500, and also a mention of 2000 and 500. An extractor that returns
+2000 has picked up a group of the number rather than invented a value, so the
+plain support check cannot see it. `numberParts` reports the composed groups and
+the guard asks when the amount is one of them but not the total.
+
+**3. A provider failure scored as a model failure.** A scoped run reported 85.7%
 with two cases failing as "expected object, received null" — the request never
 returned a payload. That is a transport problem wearing a model's clothes. Those
 cases are now recorded as `errored` and excluded from the score, then reported

@@ -62,12 +62,23 @@ Rules, in order of importance:
     speaker's words EXACTLY as given: do not translate, correct or clean it.
 11. Questions, greetings and small talk are not transactions: set
     is_transaction to false and leave every financial field null.
-12. language is the spoken language of the utterance. Use "mixed" ONLY when
-    words from two languages actually appear, such as Tamil words inside an
-    English sentence. An English sentence that happens to contain a currency
-    word ("500 rupees", "20 dollars") is still English. Loanwords that every
-    speaker treats as English ("petrol", "auto", "UPI", "EMI") do not make a
-    sentence mixed.`;
+12. language is the language the speaker SPOKE, not the script you write the
+    transcript in. This matters and it is easy to get wrong: a recogniser often
+    returns Roman Tanglish ("naan innikku petrol poda 200 ruba kuduthen") in
+    Tamil script. The speaker said Tamil words in a Tamil-English mix, so the
+    answer is "mixed", not "ta", whatever alphabet arrived.
+
+    Supported today: "en" (English), "ta" (Tamil), "mixed" (Tamil and English
+    code-switched, which includes Roman Tanglish). Hindi and Telugu are not
+    supported yet: if the speaker clearly used one, set language to "mixed"
+    only if Tamil or English words are also present, otherwise "ta" is wrong
+    and "en" is wrong, so use "mixed" as the closest supported label and let
+    the transcript carry the evidence.
+
+    "mixed" requires words from two languages actually spoken. An English
+    sentence containing a currency word ("500 rupees", "20 dollars") is still
+    English. Loanwords every speaker treats as English ("petrol", "auto",
+    "UPI", "EMI", "salary") do not make a sentence mixed.`;
 
 export type ExtractResult = {
   raw: unknown;
