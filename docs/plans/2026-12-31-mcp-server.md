@@ -559,6 +559,12 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
     empty and unknown scopes, blank name, null expiry and duplicate hash are each rejected by the
     database; `authenticated` cannot insert a token (no INSERT policy, permission denied);
     SELECT-own returns exactly the caller's row; deleting a profile cascades its tokens away.
+
+  - `scripts/apply-0016-0017-mcp-tokens.sql` is the route that does not need a missing credential. The
+    Supabase SQL editor runs as `postgres`, which owns the tables. The file is one explicit transaction
+    with a guard that aborts before any DDL if `mcp_tokens` already exists, and it inserts journal ids
+    17 and 18 with the hashes drizzle computed, so a later `pnpm db:migrate` does not re-apply them.
+    Verified on a scratch database: applies once, aborts on a rerun, leaves exactly two journal rows.
 - [ ] **T5 (P1, human: ~3h / CC: ~1h)**, mcp, Token mint and verify with scope checks
   - Surfaced by: CEO outside voice finding 5, one token granting read plus write is the highest-value target in the product
   - Files: `src/lib/mcp/tokens.ts`, `src/lib/mcp/tokens.test.ts`
