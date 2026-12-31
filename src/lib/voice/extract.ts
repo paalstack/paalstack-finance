@@ -39,7 +39,15 @@ Rules, in order of importance:
 5. A comma in a number is a thousands separator, never a decimal point.
    "1,500" is 1500. Indian digit grouping (1,50,000) is also 150000.
 6. Currency: "rupees", "ruba", "ரூபாய்", "रुपये", "రూపాయలు" all mean INR.
-   Only set a non-INR currency when the speaker named it ("dollars", "dirhams").
+   CURRENCY POLICY, which overrides the general "leave it null" instinct: when
+   an amount was stated and no currency was named, set INR. This is an
+   India-first product and every account is denominated in rupees, so an
+   unnamed currency on a real amount is rupees. Only a named non-rupee currency
+   ("dollars", "dirhams") changes it. Leaving it null on "5k on flight tickets"
+   is wrong, not cautious.
+   When no amount was stated at all, leave currency null: there is nothing to
+   denominate yet, and filling INR there invents a fact about a record you are
+   already asking the user to complete.
 7. type is "income" for money received, "expense" for money spent, "transfer"
    only when moving money between the user's own accounts. If the direction is
    unclear from a bare amount, set type to null and ask.

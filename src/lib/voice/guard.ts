@@ -28,6 +28,7 @@ export type GuardReason =
   | 'missing_direction'
   | 'ambiguous_direction'
   | 'implausible_amount'
+  | 'fractional_amount'
   | 'future_date';
 
 /**
@@ -217,6 +218,28 @@ export const guardExtraction = ({
    * When the utterance contains a number and none of them match the extracted
    * amount, this is a recognition or extraction failure, not a transaction.
    */
+  /**
+   * A fractional amount nobody mentioned paise for is a mangled number.
+   *
+   * The recogniser returned "45.5" for a salary of 45,000, and 45.5 rupees is
+   * not a salary - it is a lost digit turned into a decimal point. Amounts with
+   * paise are rare in this product and always spoken explicitly ("fifteen fifty",
+   * "fifteen rupees fifty paise"), so a silent fraction is a recognition error
+   * rather than a precise price.
+   *
+   * This is the only class of recogniser damage the guard can see, because the
+   * transcript is its input: when the number itself is dropped before it
+   * arrives, nothing downstream can recover it.
+   */
+  const mentionsPaise = /\bpaise\b|பைசா|पैसा|పైసా/i.test(utterance);
+  if (!mentionsPaise && Math.abs(extraction.amount - Math.round(extraction.amount)) > 0.001) {
+    return {
+      action: 'ask',
+      reason: 'fractional_amount',
+      question: `I heard ${formatAmount(extraction)}, which has paise. Was that ${Math.round(extraction.amount).toLocaleString('en-IN')}?`,
+    };
+  }
+
   const support = checkAmountSupported(extraction.amount, utterance);
   if (!support.supported) {
     const heard = support.heard

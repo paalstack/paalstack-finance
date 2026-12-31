@@ -215,6 +215,19 @@ const findDigits = (text: string): { found: SpokenNumber[]; remaining: string } 
     });
   }
 
+  /**
+   * Rupees plus paise compose into one amount: "45 rupees 50 paise" is 45.50,
+   * not two numbers. Without this a legitimate paise price fails the support
+   * check and the guard asks about a transaction that was perfectly clear.
+   */
+  for (const match of remaining.matchAll(
+    /(\d[\d,]*)\s*(?:rupees?|ரூபாய்|रुपये|రూపాయల)?\s*(\d{1,2})\s*(?:paise|பைசா|पैसे|పైసల)/gi
+  )) {
+    const rupees = Number((match[1] ?? '').replace(/,/g, ''));
+    const paise = Number(match[2]);
+    push(found, rupees + paise / 100, match[0]);
+  }
+
   for (const match of remaining.matchAll(/\d[\d,]*\.?\d*/g)) {
     push(found, Number(match[0].replace(/,/g, '')), match[0]);
   }

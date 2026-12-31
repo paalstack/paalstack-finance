@@ -177,6 +177,29 @@ describe('guardExtraction with the amount check', () => {
     expect(question).toContain('1,500');
   });
 
+  it('asks before writing a fractional amount nobody said paise for', () => {
+    // The recogniser turned a salary of 45,000 into "45.5". A silent fraction
+    // is a lost digit, not a precise price.
+    const decision = guardExtraction({
+      utterance: 'சேலரி 45.5 ரூபா வந்தது',
+      extraction: extraction({ type: 'income', amount: 45.5, item: 'salary' }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('ask');
+    expect((decision as { reason: string }).reason).toBe('fractional_amount');
+    // The question offers the plausible whole number, so one word confirms it.
+    expect((decision as { question: string }).question).toContain('46');
+  });
+
+  it('allows a fraction when paise were actually mentioned', () => {
+    const decision = guardExtraction({
+      utterance: 'spent 45 rupees 50 paise on milk',
+      extraction: extraction({ amount: 45.5, item: 'milk' }),
+      today: TODAY,
+    });
+    expect(decision.action).toBe('write');
+  });
+
   it('still writes an amount that matches', () => {
     const decision = guardExtraction({
       utterance: 'I spent 200 rupees on petrol',
