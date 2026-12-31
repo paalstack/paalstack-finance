@@ -13,18 +13,24 @@ import { currentRequestScope, runWithRequestScope } from './request-scope';
  */
 const fakeUser = (id: string) => ({ id, email: `${id}@example.test` }) as never;
 
+/** A scope as the REST layer builds one for a bearer-token caller. */
+const supabaseScope = (id: string) => ({
+  user: fakeUser(id),
+  accessToken: `token-${id}`,
+  verifiedBy: 'supabase' as const,
+  scopes: [],
+});
+
 describe('runWithRequestScope', () => {
   it('exposes the user inside the callback', async () => {
-    const scope = { user: fakeUser('user-a'), accessToken: 'token-a' };
-    const seen = await runWithRequestScope(scope, async () => currentRequestScope());
+    const seen = await runWithRequestScope(supabaseScope('user-a'), async () =>
+      currentRequestScope()
+    );
     expect(seen?.user.id).toBe('user-a');
   });
 
   it('does not expose a scope outside the callback', async () => {
-    await runWithRequestScope(
-      { user: fakeUser('user-a'), accessToken: 'token-a' },
-      async () => undefined
-    );
+    await runWithRequestScope(supabaseScope('user-a'), async () => undefined);
     expect(currentRequestScope()).toBeUndefined();
   });
 
@@ -33,7 +39,7 @@ describe('runWithRequestScope', () => {
     // AsyncLocalStorage, where both callbacks would read whichever user was set
     // last.
     const read = (id: string) =>
-      runWithRequestScope({ user: fakeUser(id), accessToken: `token-${id}` }, async () => {
+      runWithRequestScope(supabaseScope(id), async () => {
         // Yield so both callbacks interleave if they are going to.
         await new Promise((resolve) => setTimeout(resolve, 5));
         return currentRequestScope()?.user.id;
@@ -52,10 +58,26 @@ describe('runWithRequestScope', () => {
       return currentRequestScope()?.user.id;
     };
 
-    const seen = await runWithRequestScope(
-      { user: fakeUser('deep-user'), accessToken: 'token' },
-      async () => deep()
-    );
+    const seen = await runWithRequestScope(supabaseScope('deep-user'), async () => deep());
     expect(seen).toBe('deep-user');
+  });
+
+  it('carries a null access token for an MCP-token scope', async () => {
+    // The scope type used to be `accessToken: string`, which made this
+    // unrepresentable and is why the first MCP attempt passed `undefined`
+    // straight into a header. The type now admits the truth.
+    const seen = await runWithRequestScope(
+      {
+        user: fakeUser('mcp-user'),
+        accessToken: null,
+        verifiedBy: 'mcp-token',
+        scopes: ['read', 'write'],
+      },
+      async () => currentRequestScope()
+    );
+
+    expect(seen?.verifiedBy).toBe('mcp-token');
+    expect(seen?.accessToken).toBeNull();
+    expect(seen?.scopes).toEqual(['read', 'write']);
   });
 });

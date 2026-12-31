@@ -1,7 +1,7 @@
 import { type User } from '@supabase/supabase-js';
 import { type NextResponse } from 'next/server';
 
-import { runWithRequestScope } from '@/lib/auth/request-scope';
+import { type RequestScope, runWithRequestScope } from '@/lib/auth/request-scope';
 import { createClientWithToken } from '@/lib/supabase/server';
 import { ERROR_CODES, UnauthorizedError } from '@/lib/utils/error';
 
@@ -97,11 +97,32 @@ export const authenticateRequest = async (
  * The scope is what makes the existing Server Actions work unchanged: they call
  * `assertAuthWrite()`, which calls `requireAuth()`, which now reads this scope
  * instead of reaching for cookies.
+ *
+ * The scope is established **whenever the caller is authenticated**, not only
+ * when there is an access token. The previous version gated on
+ * `auth.accessToken`, so a caller authenticated some other way ran with no
+ * scope at all, and `requireAuth()` fell through to the cookie path. On a
+ * request that also carried a session cookie, that meant acting as the cookie's
+ * user. Nothing threw; it just used the wrong identity, which is the worst
+ * shape a bug can take.
+ *
+ * `verifiedBy` now says how the user was proven, so downstream code can decide
+ * whether a Supabase client is even meaningful for this caller.
  */
-export const withUser = async <T>(auth: RouteAuth, fn: () => Promise<T>): Promise<T> =>
-  auth.accessToken
-    ? runWithRequestScope({ user: auth.user, accessToken: auth.accessToken }, fn)
-    : fn();
+export const withUser = async <T>(
+  auth: RouteAuth,
+  fn: () => Promise<T>,
+  options: { verifiedBy?: RequestScope['verifiedBy']; scopes?: string[] } = {}
+): Promise<T> => {
+  const scope: RequestScope = {
+    user: auth.user,
+    accessToken: auth.accessToken,
+    verifiedBy: options.verifiedBy ?? 'supabase',
+    scopes: options.scopes ?? [],
+  };
+
+  return runWithRequestScope(scope, fn);
+};
 
 /** Throws rather than returning, for use inside a scope where a 401 is a bug. */
 export const assertUser = (auth: RouteAuth | null): RouteAuth => {

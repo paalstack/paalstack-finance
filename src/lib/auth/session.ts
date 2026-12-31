@@ -39,13 +39,33 @@ export const ensureProfile = async (supabase: SupabaseServerClient, user: User) 
  * to /login, which the middleware immediately redirects back to the protected
  * page it came from — an infinite redirect loop.
  *
+ * `supabase` is `null` for an MCP-token caller, because that caller has no
+ * Supabase session to represent. Every current call site ignores it and uses
+ * `user`, which is present for both mechanisms. Code that genuinely needs a
+ * Supabase client cannot serve an MCP caller, and gets `null` rather than a
+ * client that would query as the wrong identity.
+ *
  * @example
- * const { supabase, user, error } = await requireAuth()
+ * const { user, error } = await requireAuth()
  * if (error) return NextResponse.json({ error }, { status: 401 })
  */
 export const requireAuth = async () => {
   const scoped = currentRequestScope();
   if (scoped) {
+    /**
+     * An MCP token is not a Supabase session, so there is no client to build and
+     * nothing to sync. `currentSupabaseClient()` would throw here, correctly,
+     * so it is not called.
+     *
+     * `ensureProfile` is skipped rather than made conditional on the token: the
+     * profile row exists by construction. The token could only have been minted
+     * by a signed-in user, and `mcp_tokens.user_id` is a foreign key onto
+     * `profiles.id`, so the row is guaranteed before the token is.
+     */
+    if (scoped.verifiedBy === 'mcp-token') {
+      return { supabase: null, user: scoped.user, error: null };
+    }
+
     const supabase = await currentSupabaseClient();
     const profileError = await ensureProfile(supabase, scoped.user);
     if (profileError) {
