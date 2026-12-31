@@ -565,10 +565,23 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
     with a guard that aborts before any DDL if `mcp_tokens` already exists, and it inserts journal ids
     17 and 18 with the hashes drizzle computed, so a later `pnpm db:migrate` does not re-apply them.
     Verified on a scratch database: applies once, aborts on a rerun, leaves exactly two journal rows.
-- [ ] **T5 (P1, human: ~3h / CC: ~1h)**, mcp, Token mint and verify with scope checks
+- [x] **T5 (P1)**, mcp, Token mint and verify with scope checks
   - Surfaced by: CEO outside voice finding 5, one token granting read plus write is the highest-value target in the product
-  - Files: `src/lib/mcp/tokens.ts`, `src/lib/mcp/tokens.test.ts`
-  - Verify: revoked and expired tokens rejected; a `read` token fails the write check
+  - Files: `src/lib/mcp/tokens.ts`, `src/lib/mcp/tokens.test.ts`, `scripts/verify-mcp-tokens.ts`
+  - Done: `generateToken` (`pfm_` + 43 base64url chars from `randomBytes`, 256 bits), `hashToken`
+    (SHA-256 hex), `tokenPrefix` (`pfm_` + 4), `isWellFormedToken`, `isRevoked`, `isExpired`,
+    `normaliseScopes`, `hasScope`, `assertScope`, `verifyTokenWith` (lookup injected), plus
+    `mintToken`, `verifyToken`, `listTokens`, `revokeToken`, `touchLastUsed`.
+  - The rejection rules live in `verifyTokenWith`, which takes the lookup as an argument, so the
+    security behaviour is unit-tested without a database: 31 unit tests, 30 live checks.
+  - Verified against production: a minted token stores the hash and never the plaintext; a read token
+    fails the write check and passes the read check; a read+write token passes both; bob's token
+    verifies as bob and bob cannot revoke alice's token; a revoked token is refused even though its
+    hash still matches; a 1-day token is expired two days on; the unique index rejects a reused hash.
+    All four probe rows deleted; `mcp_tokens` holds zero rows afterwards.
+  - Two deliberate choices recorded in code: `isExpired` uses `<=` at the boundary so a token whose
+    expiry is exactly now is spent; and revocation is reported in preference to expiry when both are
+    true, because that is the fact the user acted on.
 - [ ] **T6 (P1, human: ~4h / CC: ~2h)**, mcp, Six read tools and the `/api/mcp` route
   - Surfaced by: plan scope, reads are the low-risk half and they prove the transport
   - Files: `src/lib/mcp/server.ts`, `src/lib/mcp/tools.ts`, `src/app/api/mcp/route.ts`
