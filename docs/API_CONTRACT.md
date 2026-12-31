@@ -1147,20 +1147,182 @@ failure.
 
 ## 14. Summary Table
 
-| Resource                | Base path                            | Auth                   | Family-scopable      | Status                                                  |
-| ----------------------- | ------------------------------------ | ---------------------- | -------------------- | ------------------------------------------------------- |
-| Health                  | `/api/health`                        | none                   | —                    | ✅ Live                                                 |
-| Auth callback           | `/auth/callback`                     | Supabase code exchange | —                    | ✅ Live                                                 |
-| Accounts                | `/api/accounts`                      | session                | ✅                   | 🆕 Proposed                                             |
-| Categories              | `/api/categories`                    | session                | — (user or system)   | 🆕 Proposed                                             |
-| Transactions            | `/api/transactions`                  | session                | ✅                   | 🆕 Proposed                                             |
-| Budgets                 | `/api/budgets`                       | session                | ✅                   | 🆕 Proposed                                             |
-| Recurring Transactions  | `/api/recurring-transactions`        | session                | —                    | 🆕 Proposed                                             |
-| Families                | `/api/families`                      | session + role         | n/a                  | 🆕 Proposed (parity with existing Supabase-direct flow) |
-| Loans                   | `/api/loans`                         | session                | ✅                   | 🆕 Proposed                                             |
-| Loan Payments           | `/api/loans/:id/payments`            | session                | ✅ (inherits loan)   | 🆕 Proposed                                             |
-| Dashboard/Reports       | `/api/dashboard/*`, `/api/reports/*` | session                | ✅                   | 🆕 Proposed                                             |
-| AI Conversations & Chat | `/api/ai/*`                          | session                | — (user-scoped only) | ✅ Live                                                 |
-| Notifications           | `/api/notifications`                 | session                | —                    | 🆕 Proposed                                             |
-| Subscriptions           | `/api/subscriptions/*`               | session                | — (user-scoped only) | ✅ Live                                                 |
-| Billing webhook         | `/api/webhooks/billing`              | Stripe signature       | —                    | ✅ Live                                                 |
+Everything in this table is implemented and has been exercised against a real
+database. The status column says how far the verification goes, not whether the
+code exists.
+
+| Resource                | Base path                            | Auth                   | Family-scopable      | Status                             |
+| ----------------------- | ------------------------------------ | ---------------------- | -------------------- | ---------------------------------- |
+| Health                  | `/api/health`                        | none                   | n/a                  | ✅ Live                            |
+| Auth callback           | `/auth/callback`                     | Supabase code exchange | n/a                  | ✅ Live                            |
+| Accounts                | `/api/accounts`                      | session                | ✅                   | ✅ Live                            |
+| Categories              | `/api/categories`                    | session                | n/a (user or system) | ✅ Live                            |
+| Transactions            | `/api/transactions`                  | session                | ✅                   | ✅ Live                            |
+| Budgets                 | `/api/budgets`                       | session                | ✅                   | ✅ Live                            |
+| Recurring Transactions  | `/api/recurring-transactions`        | session                | n/a                  | ✅ Live                            |
+| Families                | `/api/families`                      | session + role         | n/a                  | ✅ Live                            |
+| Loans                   | `/api/loans`                         | session                | ✅                   | ✅ Live                            |
+| Loan Payments           | `/api/loans/:id/payments`            | session                | ✅ (inherits loan)   | ✅ Live                            |
+| Dashboard/Reports       | `/api/dashboard/*`, `/api/reports/*` | session                | ✅                   | ✅ Live                            |
+| AI Conversations & Chat | `/api/ai/*`                          | session                | n/a (user only)      | ✅ Live                            |
+| Notifications           | `/api/notifications`                 | session                | n/a                  | ✅ Live (no producer yet, see §12) |
+| Subscriptions           | `/api/subscriptions/*`               | session                | n/a (user only)      | ✅ Live                            |
+| Billing webhook         | `/api/webhooks/billing`              | Stripe signature       | n/a                  | ✅ Live                            |
+| MCP server              | `/api/mcp`                           | `pfm_` token           | ✅ (per tool)        | ✅ Live (see §15)                  |
+| MCP tokens              | `/api/mcp-tokens`                    | session                | n/a                  | ✅ Live (see §15.5)                |
+
+Known gaps in the REST surface, tracked rather than implied: cursor pagination
+exists on `transactions` and `notifications` only, `tags` is accepted by the filter
+schema but not applied, there is no request size cap, `DELETE /api/families/:id`
+and `GET /api/ai/insights` are not built.
+
+## 15. MCP Server
+
+`POST /api/mcp`. Model Context Protocol over Streamable HTTP, so an external
+assistant (Claude Desktop, Cursor, ChatGPT connectors, Hermes) can read and write
+the same ledger the app shows. It is not a separate service: it lives inside the
+Next app and calls the same query and action modules the REST layer does.
+
+### 15.1 Authentication
+
+MCP clients cannot hold a Supabase access token. One expires in an hour, and a
+connector is configured once and then used for months. So the server takes its own
+long-lived token:
+
+```
+Authorization: Bearer pfm_<43 base64url characters>
+```
+
+Minted at `POST /api/mcp-tokens`, or from a terminal with
+`scripts/mcp-token.ts`. Stored as a SHA-256 hash; the plaintext is shown once and
+cannot be recovered.
+
+Two scopes:
+
+| Scope   | Grants             | Default |
+| ------- | ------------------ | ------- |
+| `read`  | the six read tools | yes     |
+| `write` | `add_transaction`  | no      |
+
+A token without `write` does not receive `add_transaction` in `tools/list` at all,
+and a forced call answers `Tool add_transaction not found` (-32602). The scope is
+checked a second time inside the tool, so a registration mistake cannot become a
+write.
+
+Tokens expire. Default 90 days, maximum 365, minimum 1. `revoked_at` is a soft
+revoke, so a revoked token still occupies its hash and cannot be re-minted to the
+same value.
+
+### 15.2 The security model, in one paragraph
+
+The SDK performs no token verification. `createMcpHandler` passes `authInfo`
+through to the factory and never reads the `Authorization` header. So
+`src/app/api/mcp/route.ts` verifies the bearer token itself, answers 401 on any
+failure, and only then calls the handler inside a request scope marked
+`verifiedBy: 'mcp-token'`. A request that reaches the transport without that step
+is unauthenticated. This is why the route exists at all rather than mounting the
+SDK handler directly.
+
+Every rejection returns an identical 401 body. The reason (malformed, unknown,
+revoked, expired) is logged and never returned, because distinguishing them tells
+an attacker which half of the credential was right, and the useful advice for a
+real user is the same in all four cases.
+
+### 15.3 Tools
+
+| Tool                   | Scope | Arguments                                                                                  |
+| ---------------------- | ----- | ------------------------------------------------------------------------------------------ |
+| `get_accounts`         | read  | `familyId?`                                                                                |
+| `get_categories`       | read  | none                                                                                       |
+| `get_transactions`     | read  | `familyId?, accountId?, categoryId?, type?, status?, from?, to?, search?, limit?, cursor?` |
+| `get_transaction`      | read  | `id`                                                                                       |
+| `get_spending_summary` | read  | `familyId?, from?, to?, type?, months?`                                                    |
+| `get_budget_status`    | read  | none                                                                                       |
+| `add_transaction`      | write | `accountId, amount, type, date?, categoryId?, description?, idempotencyKey`                |
+
+Identity is closed over, not passed in. No tool accepts a `userId`; there is no
+field in which to ask for somebody else's data.
+
+`from` and `to` are both-or-neither. One alone describes a half-open range, and
+guessing whether the end is today or forever produces a number the user did not
+ask for.
+
+`get_transactions` is keyset paginated and bounded at 100 rows per page. It
+returns `nextCursor` and `hasNextPage`. An assistant that wants a total should
+call `get_spending_summary`, not walk the ledger.
+
+### 15.4 `add_transaction`
+
+```json
+{
+  "accountId": "uuid",
+  "amount": 120,
+  "type": "expense",
+  "date": "2026-12-31",
+  "categoryId": "uuid",
+  "description": "coffee",
+  "idempotencyKey": "call-abc-123"
+}
+```
+
+Rules, each closing a specific failure:
+
+- **`idempotencyKey` is required.** A retried agent call that posts twice has
+  doubled an expense. The action dedupes only when a key is passed, so this
+  refuses without one rather than inventing a random value.
+- **A replay is reported as a replay.** The stored idempotency response names the
+  original row, so the tool can say "already recorded" instead of telling the user
+  their balance moved twice.
+- **A future date is refused.** That is a plan, not a transaction.
+- **A fractional amount is refused** with the whole-rupee reading offered. The
+  recogniser once turned 45,000 into 45.5; a silent fraction is a damaged number.
+- **The account is validated and named.** The confirmation reads
+  `Spent ₹120.00 on HDFC Savings for coffee, dated 2026-12-31.` A line that names
+  the account is checkable by the user; "₹120 recorded" is not.
+- **Today is resolved in `Asia/Kolkata`.** UTC would date a 02:00 IST transaction
+  as yesterday.
+- **`transfer` is not accepted.** A transfer needs a second account and a read-back
+  naming both sides; the failure mode is silent and expensive.
+
+The result carries `transaction`, `confirmation`, `replayed` and `warnings`. The
+assistant is expected to relay `confirmation` verbatim.
+
+### 15.5 Token management
+
+| Method   | Path                  | Auth    | Purpose                                      |
+| -------- | --------------------- | ------- | -------------------------------------------- |
+| `GET`    | `/api/mcp-tokens`     | session | list the caller's tokens (never the hash)    |
+| `POST`   | `/api/mcp-tokens`     | session | mint one; plaintext returned once            |
+| `DELETE` | `/api/mcp-tokens/:id` | session | soft revoke; answers `{ id, revoked: true }` |
+
+Session means a Supabase session. **A `pfm_` token cannot mint another token.**
+If it could, a leaked read token could be escalated into a write token by its
+holder and revocation would mean nothing.
+
+`DELETE` answers `revoked: true`, not `deleted: true`, because the row remains.
+A malformed id is a 422 before any query; an id belonging to another user is a
+404, indistinguishable from one that does not exist.
+
+### 15.6 Method support
+
+`POST` only. `GET` and `DELETE` answer 405: the deployment is stateless per
+request, so there is no session to stream from or tear down. 2025-era clients
+(Claude Desktop, Cursor) are served by the SDK's stateless legacy fallback rather
+than rejected.
+
+### 15.7 Known gaps
+
+Stated here rather than left to be discovered:
+
+- **No audit trail of tool calls.** `mcp_tokens.last_used_at` records _when_ a
+  token was used, not _what_ it did. There is no table of MCP writes. For a
+  finance product that is a real gap, and it is the next thing to build before
+  letting a non-owner use a write token.
+- **`monthlyTrend` is not family-narrowed.** `get_spending_summary` says so in its
+  result when a `familyId` is supplied, rather than silently ignoring it for one
+  of its four outputs.
+- **No `update_transaction` or `delete_transaction`.** Both are in the PRD. They
+  are deliberately absent until the audit trail exists, because an unattended
+  delete is the one operation with no recovery.
+- **The rate limiter is in-process.** Effective ceiling is `60 × instances` for
+  writes and `300 × instances` for reads.

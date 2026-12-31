@@ -637,18 +637,45 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
   - Tests: 33 tool, 7 server-gate, 10 route (2 new for the scope), 109 in `src/lib/mcp` total.
   - Not exposed: `type: 'transfer'`. A transfer needs a second account and a read-back naming both
     sides; the failure mode (wrong destination) is silent and expensive.
-- [ ] **T8 (P2, human: ~3h / CC: ~1h)**, mcp, Token management routes and CLI
+- [x] **T8 (P2)**, mcp, Token management routes and CLI
   - Surfaced by: plan scope, minting needs a path that is not a `psql` prompt
-  - Files: `src/app/api/mcp-tokens/route.ts`, `src/app/api/mcp-tokens/[id]/route.ts`, `scripts/mcp-token.ts`
-  - Verify: mint, list, revoke through the API; revoked token 401s on next call
-- [ ] **T9 (P2, human: ~4h / CC: ~1h)**, mcp, Live end-to-end verification
+  - Files: `src/app/api/mcp-tokens/route.ts`, `src/app/api/mcp-tokens/[id]/route.ts`, `scripts/mcp-token.ts`, `src/app/api/mcp-tokens/route.test.ts`
+  - Done: `GET` (list, never the hash), `POST` (mint, plaintext returned once with usage text), `DELETE`
+    (soft revoke, answers `{ id, revoked: true }` not `deleted`). CLI with `mint`, `list`, `revoke`,
+    `--write` and `--ttl`.
+  - **A `pfm_` token cannot mint another token.** Authentication is a Supabase session only. If a
+    token could mint, a leaked read token would be escalated into a write token by its holder and
+    revocation would mean nothing. Verified over HTTP: a token in the Authorization header gets 401
+    and no row is created.
+  - `DELETE` answers `revoked`, not `deleted`, because the row stays. A malformed id is a 422 before
+    any query; another user's id is a 404, indistinguishable from one that does not exist.
+  - Verified: 15 route tests; CLI exercised against the real database for mint, list and revoke.
+    The authenticated branch of the routes is covered by unit tests with a mocked session, not live,
+    because no Supabase session exists on this machine. That is stated in the verification script
+    rather than implied.
+- [x] **T9 (P2)**, mcp, Live end-to-end verification
   - Surfaced by: plan scope, a unit test cannot prove scoping against real data
-  - Files: `scripts/verify-mcp.ts`
-  - Verify: second user's token returns zero foreign rows; cleanup leaves no residue
-- [ ] **T10 (P2, human: ~2h / CC: ~30min)**, docs, Contract section 15 and the MCP README
+  - Files: `scripts/verify-mcp.ts`, `scripts/verify-mcp-write.ts`, `scripts/verify-mcp-token-api.ts`
+  - Three scripts, 82 checks, all passing against production: 24 reads (isolation, revocation,
+    six tools), 36 writes (balance moved and restored, replay produced one row, four refusals),
+    22 token lifecycle (401 gate, revocation over HTTP, no escalation).
+  - Each spawns `next start` on its own port, mints real tokens, drives a real MCP client and
+    deletes what it created. `verify-mcp-write.ts` restores the seeded account to the exact paisa
+    it started at (`5528.50`) and finds its rows by description as well as id, because a run that
+    throws mid-write never records the id. `mcp_tokens` is back to zero rows.
+- [x] **T10 (P2)**, docs, Contract section 15 and the MCP README
   - Surfaced by: plan scope, the contract is the artefact the mobile app will read
   - Files: `docs/API_CONTRACT.md`, `src/lib/mcp/README.md`
-  - Verify: documents what shipped and what did not, including the audit-trail gap
+  - Done: contract §15 covers auth, the security model, the seven tools, `add_transaction`, token
+    management, method support and a named gap list. §14 rewritten: every route is now marked Live
+    with how far its verification goes, replacing a table that still said "Proposed" for twelve
+    shipped resources.
+  - The README covers connecting, the file map, and the three mistakes that are easy to repeat: the
+    SDK does not authenticate, a write needs a request scope while a read does not, and one server
+    per request is what makes closing over `userId` safe.
+  - Gaps documented rather than omitted: no audit trail of tool calls (`last_used_at` records when,
+    not what), no `update_transaction` or `delete_transaction` until that exists, no transfer
+    support, in-process rate limiter.
 
 ## DX Review
 
