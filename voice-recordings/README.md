@@ -12,11 +12,11 @@ it is only an absence.
 ## Why the lines are pre-written
 
 Hand-labelling this many recordings is a day of work and it is where these
-exercises usually die. Here the prompt *is* the label: because you read a known
+exercises usually die. Here the prompt _is_ the label: because you read a known
 line, the correct extraction is already known. Your only job is confirming what
 the recogniser heard.
 
-## Record
+## Record (one memo per condition, the fallback)
 
 1. Read `prompts.json`. Each entry has `say` — the exact line — and
    `condition` — where to be when you say it.
@@ -28,15 +28,56 @@ the recogniser heard.
 
 Conditions, and why each one earns its place:
 
-| Condition | What to do | What it tests |
-| --- | --- | --- |
-| `quiet` | A silent room | The ceiling. If this isn't near-perfect, nothing else matters. |
-| `street` | Beside a road, traffic audible | The common case: recording while walking out of a shop. |
-| `vehicle` | Inside a moving auto, bike or car | Engine noise, wind, the hardest real case. |
-| `indoor-tv` | TV playing in the same room | Competing speech, which confuses ASR more than noise does. |
+| Condition   | What to do                        | What it tests                                                  |
+| ----------- | --------------------------------- | -------------------------------------------------------------- |
+| `quiet`     | A silent room                     | The ceiling. If this isn't near-perfect, nothing else matters. |
+| `street`    | Beside a road, traffic audible    | The common case: recording while walking out of a shop.        |
+| `vehicle`   | Inside a moving auto, bike or car | Engine noise, wind, the hardest real case.                     |
+| `indoor-tv` | TV playing in the same room       | Competing speech, which confuses ASR more than noise does.     |
 
 Speak at a normal pace. Don't slow down or over-enunciate to help the machine —
 that measures a product nobody uses.
+
+## One line per recording (preferred)
+
+The one-memo-per-condition route below works, but it makes the splitter decide
+two things it can get wrong: where one line ends and the next begins, and which
+line each segment is. On the first vehicle memo the second decision was wrong for
+four of ten segments, because the recogniser answered two Tamil lines in Telugu
+script and one Tanglish line in Tamil script. A wrong label scores the extractor
+against audio it never heard the line in, which is worse than no data.
+
+One file per line removes both guesses. The label is the filename you pass in.
+
+```bash
+# convert one recording into the prompt it belongs to
+python3 scripts/voice-ingest.py --id r-ta-11 memo.m4a
+
+# or resolve the id by position in a condition, 1-based
+python3 scripts/voice-ingest.py --condition indoor-tv --position 3 memo.m4a
+
+# when every line is in, transcribe them in one pass
+python3 scripts/voice-transcribe-pending.py
+
+# then score
+pnpm voice:record-eval
+```
+
+`voice-ingest.py` converts only. Transcription is a separate pass because
+loading whisper large-v3 costs about 100 seconds of CPU before it hears a word;
+doing that once per line is sixteen minutes of model loading for ten lines, and
+each of those runs risks being killed before it writes anything.
+
+`voice-transcribe-pending.py` loads once, transcribes everything recorded and
+still untranscribed, and writes after each file, so a kill loses at most one
+line. It is resumable: a line already transcribed is skipped. A `null` value
+means "transcribed and unintelligible", which is a result and is not retried.
+
+Name the file anything. The id comes from `--id` or from `--condition` plus
+`--position`, not from the filename, because a phone names files things like
+`Rangnathan Street 4.m4a` and that is not a prompt id.
+
+To record the whole batch in one go instead, see the next section.
 
 ## Transcribe
 

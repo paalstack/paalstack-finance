@@ -25,6 +25,9 @@ import { buildReport, formatReport, scoreCase, type ScoredCase } from '../src/li
 import type { ExpectedExtraction } from './voice-record-scaffold';
 import type { VoiceExtraction } from '../src/lib/voice/schema';
 
+/** Extensions any recorder or converter might produce for one line. */
+const AUDIO_EXTS = ['.wav', '.m4a', '.ogg', '.opus', '.mp3', '.webm', '.aac', '.flac'];
+
 type Prompt = {
   id: string;
   language: string;
@@ -113,7 +116,15 @@ const main = async (): Promise<void> => {
     if (transcript === null || transcript === undefined) {
       // Distinguish "not recorded yet" from "recorded but unintelligible":
       // a null is an ASR failure only if the audio file exists.
-      if (existsSync(join(options.dir, 'audio', prompt.id))) asrFailures.push(prompt.id);
+      //
+      // The extension matters. This used to test `audio/<id>` with no suffix, and
+      // `voice-ingest.py` writes `<id>.wav`, so every unintelligible recording
+      // would have been counted as "not recorded" and quietly dropped out of the
+      // denominator instead of counting against the number. Checking the
+      // directory prefix covers whichever extension the recorder produced.
+      const prefix = join(options.dir, 'audio', prompt.id);
+      const recorded = AUDIO_EXTS.some((ext) => existsSync(`${prefix}${ext}`));
+      if (recorded) asrFailures.push(prompt.id);
       else missingAudio.push(prompt.id);
       continue;
     }

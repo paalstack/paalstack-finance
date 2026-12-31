@@ -198,6 +198,12 @@ is worth prioritising over `street`, because competing speech damages a
 recogniser more than steady engine noise does, and this batch already shows the
 recogniser, not the extractor, is what fails outdoors.
 
+Record the remaining lines one file per line, not one memo per batch:
+`python3 scripts/voice-ingest.py --condition <c> --position <n> <memo>` converts
+each, `python3 scripts/voice-transcribe-pending.py` transcribes them in one pass,
+and `pnpm voice:record-eval` scores. The per-line route exists because the
+splitter's labelling is the weakest link in the measurement, not the extractor.
+
 ## Adding a case
 
 Add to `evalCases` in `src/lib/voice/eval-cases.ts`. Every case needs a
