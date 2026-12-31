@@ -1,1 +1,483 @@
-{"content": "1|# PaalStack Finance: Product Requirements Document\n2|\n3|| | |\n4|| ---------------- | -------------------------------------------------------------------------------------- |\n5|| **Status** | Draft v2.0 |\n6|| **Owner** | PaalStack Finance team |\n7|| **Last updated** | 2026-12-31 |\n8|| **Supersedes** | v1.0 (2026-07-09), a repo audit that described a web-only product without voice or MCP |\n9|\n10|> v1.0 was written as an audit of the codebase as it stood in July. It listed\n11|> native mobile as a non-goal and had no mention of voice or MCP, because neither\n12|> existed. The product direction has since changed and that document would send a\n13|> new contributor the wrong way. This version describes what is being built now\n14|> and keeps the audit discipline: every \"implemented\" claim below cites the code\n15|> that proves it, and anything not built is marked **Planned**.\n16|\n17|---\n18|\n19|## 1. Overview\n20|\n21|PaalStack Finance is a voice-first personal and family money tracker. The intended\n22|use is that a person speaks a transaction in the language they actually use for\n23|money, Tamil or English or a mix of both, and it is recorded, categorised and\n24|queryable without typing. The web app is the first client, not the product.\n25|\n26|The long-term shape is an independent backend that any assistant can drive. That\n27|is why MCP comes before mobile: if an external assistant can read and write the\n28|ledger through a documented interface, a mobile app is a second client of\n29|something already proven, not a bet that the backend is right.\n30|\n31|Built on Next.js 16 (App Router, `src/proxy.ts` request proxy, not a\n32|`middleware.ts`), React 19, Supabase for Auth, Postgres and RLS, Drizzle ORM,\n33|TanStack Query, Zod, and the Vercel AI SDK against an OpenAI-compatible endpoint.\n34|\n35|### 1.1 Problem statement\n36|\n37|Individuals and families lack one trustworthy place to see and record their money.\n38|The specific failures this product targets:\n39|\n40|- Recording a transaction takes too long, so people do not do it, so the data is\n41| incomplete and the reports are worthless.\n42|- People think about money in Tamil or Tanglish. Apps that require English\n43| transaction entry lose the people who most need a tracker.\n44|- A household has shared money but individual accounts, and existing tools either\n45| share everything or share nothing.\n46|- Insights arrive as static dashboards rather than as an answer to a question\n47| asked in the moment.\n48|\n49|### 1.2 Goals\n50|\n51|1. Make recording a transaction take under ten seconds, by voice, in Tamil or\n52| English.\n53|2. Never write a financial fact the user did not say. A missing amount is a\n54| question, not a zero.\n55|3. Give every user one accurate view of balances across accounts.\n56|4. Let families share a financial view with per-member roles and RLS boundaries\n57| that hold under a bearer token as well as a browser session.\n58|5. Expose the backend through a documented interface so an external assistant and\n59| a mobile app are both clients of the same thing.\n60|6. Measure extraction accuracy per language and per noise condition, and publish\n61| the number rather than describing the feature as working.\n62|\n63|### 1.3 Non-goals\n64|\n65|- Bank-account aggregation or any automatic sync. Balances are entered or moved\n66| by transactions this system records.\n67|- Multi-currency conversion. Each account and family carries one currency and\n68| there is no FX engine.\n69|- Investment portfolio tracking beyond the generic `investment` account type.\n70|- Tax filing or tax advice.\n71|- Hindi and Telugu voice input. Deferred by the owner on 2026-12-30; see §3.2.\n72|- Deleting transactions through an assistant. See §3.13.\n73|\n74|### 1.4 Target users\n75|\n76|| Persona | Description | Key needs |\n77|| ------------------- | ----------------------------------------------- | -------------------------------------------------- |\n78|| **Voice-first user** | Records spending by speaking, in Tamil or English | Fast capture, correct amount, no typing |\n79|| **Solo budgeter** | Tracks personal spend and savings | Clear dashboard, budget alerts |\n80|| **Household admin** | Creates a Family, invites spouse or dependents | Shared accounts, role control, invite flow |\n81|| **Family member** | Joins by invite code, contributes transactions | Correct read and write scope by role |\n82|| **Borrower** | Has active loans and EMIs | Loan schedule, payment tracking, due reminders |\n83|| **Assistant user** | Drives the ledger from ChatGPT, Claude or Cursor | A documented interface, a token, tools that work |\n84|\n85|---\n86|\n87|## 2. Current State\n88|\n89|Verified against the code on 2026-12-31.\n90|\n91|| Area | Status | Evidence |\n92|| --- | --- | --- |\n93|| Auth: signup, login, reset, signout, email callback | Implemented | `src/lib/actions/auth-actions.ts`, `src/app/(auth)/**`, `src/app/auth/callback/route.ts` |\n94|| Session refresh and route protection | Implemented | `src/proxy.ts`, `src/lib/supabase/middleware.ts` |\n95|| DB schema, RLS, migrations | Implemented | `src/lib/db/schema/**` (17 files), `src/lib/db/migrations/**` (16 files, `0000` to `0015`) |\n96|| Write path: ownership, family scope, balance, idempotency | Implemented | `src/lib/actions/_shared/ownership.ts`, `src/lib/actions/_shared/balance.ts`, `src/lib/actions/_shared/idempotency.ts` |\n97|| REST API | Implemented | 34 route files under `src/app/api/**`, contract in `docs/API_CONTRACT.md` |\n98|| Bearer-token auth for non-cookie clients | Implemented | `src/lib/api/auth.ts`, `src/lib/auth/request-scope.ts` |\n99|| Rate limiting | Implemented, per-process only | `src/lib/api/rate-limit.ts`, `src/lib/ai/rate-limit.ts`, `src/lib/utils/rate-limit.ts` |\n100|| Family create, join, roles | Implemented both browser-direct and REST | `src/features/family/**`, `src/app/api/families/**` |\n101|| Dashboard, reports, notifications reads | Implemented | `src/app/api/{dashboard,reports,notifications}/**` |\n102|| Voice extraction and write guard | Implemented and measured | `src/lib/voice/**`, results in `src/lib/voice/README.md` |\n103|| AI assistant chat with tool calling | Implemented | `src/lib/ai/**`, `src/app/api/ai/**` |\n104|| Subscriptions and billing | Implemented (Stripe) | `src/lib/billing/**`, `src/app/api/subscriptions/**` |\n105|| MCP server | **Not built** | No route, `@modelcontextprotocol/*` not in `package.json` or the lockfile |\n106|| Mobile app | **Not built** | Single Next.js app, no monorepo or `apps/` directory |\n107|| Notification producers | **Not built** | Routes read and mark read; nothing creates a notification outside the seed |\n108|| Recurring auto-post | **Not built** | Schema and validation only; needs a scheduler |\n109|\n110|### 2.1 Resolved defects from v1.0\n111|\n112|1. **Account type enum mismatch.** Resolved. The app-facing Zod set\n113| (`checking, savings, credit_card, cash, investment, loan, other`) is canonical\n114| end to end, migrated in `0010_accounts_align_account_type_enum.sql`.\n115|2. **`transaction_date` vs `date`.** Resolved at the boundary: the DB column is\n116| `transaction_date`, the wire field is `date`. `src/hooks/queries/use-transactions.ts`\n117| now selects `transaction_date` directly.\n118|3. **Stale loans comment.** Removed; `src/features/loans/types.ts` no longer claims\n119| the tables do not exist.\n120|4. **`/reset-password` not in the route lists.** Left reachable on purpose, because\n121| the reset deep link arrives before a session exists.\n122|\n123|### 2.2 Known defects open today\n124|\n125|1. **`tags` filter is accepted and not applied.** `transactionFilterSchema` allows\n126| it; the query ignores it. A caller filtering by tag silently gets unfiltered\n127| rows. Named in `src/lib/api/README.md` rather than fixed.\n128|2. **Cursor pagination is partial.** `transactions` and `notifications` are keyset\n129| paginated; `accounts`, `budgets`, `categories`, `loans` and\n130| `recurring-transactions` still return bare arrays.\n131|3. **The rate limiter is in-process.** On N serverless instances the effective\n132| limit is N times the configured value, and it resets on redeploy.\n133|4. **`budgetProgress` runs one aggregate per active budget.** With five budgets\n134| that is roughly twelve queries per call, each re-resolving family scope\n135| (`src/lib/api/reports.ts:264`).\n136|5. **No request body size cap** on the REST routes beyond the Server Action limit.\n137|\n138|---\n139|\n140|## 3. Functional Requirements\n141|\n142|Field-level shapes live in `docs/API_CONTRACT.md`. This section covers behaviour.\n143|\n144|### 3.1 Authentication and profile\n145|\n146|- Email and password through Supabase Auth, with email confirmation and password\n147| reset through `/auth/callback`.\n148|- A `profiles` row is upserted on first sign-in (`ensureProfile`), carrying\n149| `currency` (default `INR`) and `timezone` (default `Asia/Kolkata`).\n150|- Two credential types resolve to the same authenticated user: a browser session\n151| cookie, and an `Authorization: Bearer` token verified server-side. A bad bearer\n152| token is a hard 401 and never falls through to cookies.\n153|- **Planned:** OAuth providers, and a profile settings page (the schema supports\n154| name, avatar, currency and timezone; there is no UI).\n155|\n156|### 3.2 Voice transaction capture\n157|\n158|The product decision that shapes everything else: voice is the primary entry path\n159|and it must be trustworthy before it is fast.\n160|\n161|- **Languages in scope: Tamil, English, and mixed Tamil-English.** Hindi and Telugu\n162| are deferred. The extraction prompt and the amount parser still understand them\n163| and the unit tests still cover Devanagari and Telugu script, so widening the\n164| scope is adding cases back to the corpus, not a rewrite\n165| (`src/lib/voice/scope.ts`).\n166|- Speech is transcribed, the transcript is extracted into a structured\n167| transaction, and a guard decides whether to write, ask, or refuse.\n168|- **Never silently invent missing financial information.** A missing amount or an\n169| unclear direction produces a question, never a zero and never a default.\n170|- A date is never null: when the user does not say one, the reference date is used\n171| and the confirmation says so.\n172|- **Amounts are the failure mode that matters.** The guard refuses an amount that\n173| cannot be traced to a spoken number, refuses a fragment of a composed number\n174| (\"two thousand five hundred\" heard as 2000), asks on a fractional amount, and\n175| reads income back from 1,000 rupees because nobody double-checks a plausible\n176| salary credit.\n177|- Writes are not confirmed by a tap. The transaction is written, read back, and\n178| left in a short undo window, with idempotency protecting against a retry.\n179|\n180|Measured, not claimed:\n181|\n182|| Input | Cases | Usable | Amount intact | Unsafe writes |\n183|| --- | --- | --- | --- | --- |\n184|| Written text | 28 | 96.4% | 28/28 | 0 |\n185|| First recording, 75s, quiet room | 7 | 100% | 7/7 | 0 |\n186|| Second recording, 49s, quiet room | 10 | 80% | 8/10 | 0 (1 before the fix) |\n187|\n188|The second recording is the one that earned its keep: every failure was an income\n189|line, which found a guard hole that a case written by hand would not have. The\n190|corpus covers four noise conditions and only the quiet one has real audio, so the\n191|quiet-room number is a ceiling, not the expected field accuracy. Vehicle noise is\n192|the condition that decides whether this works at all and there is no data on it\n193|yet.\n194|\n195|### 3.3 Accounts\n196|\n197|- Account types are `checking, savings, credit_card, cash, investment, loan,\n198|  other`, with name, currency, colour, icon and opening balance.\n199|- One account may be marked default, used as the preselected account when\n200| recording.\n201|- Accounts archive rather than delete, so history stays intact.\n202|- Balance is maintained by the write path, not computed on read.\n203|\n204|### 3.4 Transactions\n205|\n206|- Types are `income`, `expense`, `transfer`. A transfer needs a source and a\n207| destination and does not affect income or expense totals.\n208|- Status is `pending`, `completed` or `cancelled`. Only `completed` rows affect\n209| balances and budgets.\n210|- Free-text description, notes, and up to ten tags.\n211|- Filtering by account, category, type, status, date range, amount range and text,\n212| with keyset pagination on the transaction list.\n213|- **Balance semantics are enforced server-side inside one DB transaction:**\n214| expense decrements, income increments, transfer moves between two accounts, and\n215| an edit or delete reverses the prior effect before applying the new one. A\n216| partial application is not possible.\n217|- **Idempotency:** a create accepts an idempotency key. The same key with the same\n218| body returns the original row; the same key with a different body is a conflict.\n219| This exists because a client retry after a timeout must not double-post.\n220|\n221|### 3.5 Categories\n222|\n223|- System categories are seeded, shared, and not editable. Users create their own.\n224|- One level of nesting through `parentId`. No sub-sub-categories, because\n225| reporting gets ambiguous and nobody has asked for it.\n226|\n227|### 3.6 Budgets\n228|\n229|- Scoped to a category or to all spending, and to a period: weekly, monthly,\n230| quarterly, yearly or custom.\n231|- Progress is the sum of completed expenses in the category within the current\n232| period window, against the budget amount.\n233|- Budgets may be family-scoped, so all members' spending counts toward one budget.\n234|- **Planned:** the `budget_alert` notification when spending crosses the\n235| threshold. The read endpoints exist; nothing produces the alert yet.\n236|\n237|### 3.7 Recurring transactions\n238|\n239|- A template with account, category, amount, type, frequency, start and end dates,\n240| and a next run date.\n241|- **Planned:** automatic posting on the run date. It needs a scheduler that does\n242| not exist in this repo, so today a user posts manually.\n243|\n244|### 3.8 Family sharing\n245|\n246|- A user creates a Family and becomes owner. Others join by invite code.\n247|- Roles are `owner > admin > member > viewer`. A viewer reads, a member writes\n248| family-scoped data, an admin also manages members and settings, and the owner\n249| also controls the family's existence.\n250|- Removing a member is a soft removal; history stays.\n251|- **Ownership transfer and family deletion are not built.** Both need a decision\n252| about what happens to historical transactions; see §7.\n253|- Family operations exist twice on purpose: browser-direct through the Supabase\n254| client and RLS, and through REST for clients that hold a token. The REST path\n255| re-checks membership server-side rather than trusting RLS alone, because a\n256| bearer token has no `auth.uid()`.\n257|\n258|### 3.9 Loans and EMIs\n259|\n260|- Lender, type, principal, interest rate, EMI amount, tenure, dates, and a running\n261| remaining balance.\n262|- Payments are individual installments, optionally linked to a transaction, split\n263| into principal, interest and late fee.\n264|- Loan lifecycle `active -> closed | defaulted | foreclosed`; payment lifecycle\n265| `pending -> paid | late | missed`.\n266|- **Planned:** amortisation preview and EMI reminders.\n267|\n268|### 3.10 Dashboard and reports\n269|\n270|- Summary: total balance across non-archived accounts, income, expenses and net\n271| savings for a period, defaulting to the current month.\n272|- Reports: spending by category, monthly trend, budget progress.\n273|- These are computed in SQL and returned as numbers. The browser previously\n274| fetched every row in the period and summed in JavaScript, which is fine on a\n275| laptop and wrong on a phone. Both paths now use the same currency helpers and\n276| exclude non-completed rows, so the two cannot disagree about a total.\n277|\n278|### 3.11 AI assistant\n279|\n280|- Conversational assistant over the user's own data, streamed, gated by\n281| `isAiEnabled()`.\n282|- Tool calling gives the model server-computed answers rather than letting it\n283| guess. `userId` is closed over server-side and is never a model-controlled\n284| input, so the model can ask questions but cannot choose whose data it reads.\n285|- Conversations persist per user.\n286|- Aggregates are cached per user for 60 seconds and invalidated on write, so\n287| \"how much did I spend\" is correct right after logging an expense.\n288|- Rate limited by subscription plan.\n289|- **Planned:** proactive insights outside the chat, and family-wide AI context.\n290| Today the tools are user-scoped, which means a family member's assistant does\n291| not see the household view.\n292|\n293|### 3.12 Notifications\n294|\n295|- Types: `budget_alert, loan_due, emi_reminder, low_balance, family_invite,\n296|  subscription, ai_insight, system`.\n297|- In-app centre with unread count and mark-read, available over REST including a\n298| dedicated unread-count endpoint for a badge.\n299|- **No producer exists.** The endpoints work and are tested; nothing creates a\n300| notification outside the seed script. Until the budget-alert and EMI-reminder\n301| logic lands, this is four working endpoints reading an empty table.\n302|\n303|### 3.13 MCP server (Stage 1, not built)\n304|\n305|The integration layer that makes the backend independent of any one client.\n306|\n307|- One endpoint, `POST /api/mcp`, speaking Streamable HTTP, inside the existing\n308| Next.js app. Not a separate service: a separate process would call our own REST\n309| API over the network to reach functions it could import, and would need a\n310| credential it does not have.\n311|- **Seven tools**, not the twelve originally sketched:\n312| `get_accounts`, `get_transactions`, `get_transaction`, `get_spending_summary`,\n313| `get_budget_status`, `get_categories`, and `add_transaction`. The four report\n314| tools collapse into one aggregate question, and `get_accounts` plus\n315| `get_categories` exist because a write tool with no way to discover its foreign\n316| keys fails on first use.\n317|- **`add_transaction` takes structured fields, not an utterance.** The write guard\n318| compares an extracted amount against what the speaker said. Over MCP the model\n319| authors both the utterance and the arguments, so that check is satisfied by\n320| construction and is not an authorisation boundary. Structured input is validated\n321| deterministically instead, and the idempotency key is required.\n322|- **The confirmation names the account**, because a correct amount posted to the\n323| wrong account corrupts two balances with no visible symptom.\n324|- Auth is a per-user token, `pfm_` prefixed, stored as a SHA-256 hash, with\n325| read/write scopes and a mandatory expiry. Revocable. Never logged.\n326|- **Explicitly out of scope:** OAuth and dynamic client registration, delete or\n327| update tools, a token management UI, stdio transport, resources and prompts.\n328|- **Not promised:** ChatGPT. Its custom-connector auth modes were not verified, so\n329| the target is Claude Desktop, Cursor, Hermes and any client that accepts a static\n330| bearer header.\n331|- Full design in `docs/plans/2026-12-31-mcp-server.md`.\n332|\n333|### 3.14 Subscriptions and billing\n334|\n335|- Plans `free, pro, family, enterprise`; monthly or yearly. Stripe handles\n336| Checkout, the Customer Portal and webhooks. The local row stays the source of\n337| truth so no read path calls Stripe synchronously.\n338|- Price IDs come from `STRIPE_PRICE_*`; a plan without a configured price throws\n339| rather than silently doing nothing.\n340|- **Planned:** trials, and feature gating beyond the AI message caps.\n341|\n342|---\n343|\n344|## 4. Non-Functional Requirements\n345|\n346|### 4.1 Security and data isolation\n347|\n348|- RLS is the primary boundary for Supabase-client access. Any REST route must\n349| either query as the requesting user or independently re-check ownership and\n350| family membership before touching Drizzle with a privileged connection.\n351|- A bearer token is verified with `supabase.auth.getUser(token)`, never decoded\n352| locally. A locally decoded JWT is an unverified claim.\n353|- Reads use the same ownership predicate as writes. A read scoped differently from\n354| a write produces rows a user can see but not edit, or the reverse.\n355|- No cross-user or cross-family leakage, including through the AI context and\n356| notification payloads.\n357|- Auth rate limiting must move to a shared store before horizontal scaling. The\n358| in-memory limiter is single-instance.\n359|- No secrets in the repo. `.env.example` holds placeholders only.\n360|\n361|### 4.2 Data integrity\n362|\n363|- Money is `numeric(15,2)` in Postgres. Arithmetic goes through\n364| `src/lib/utils/currency.ts` (`roundCurrency`, `sumAmounts`), never raw floats.\n365|- Balance mutation is one DB transaction. A failure mid-way leaves nothing applied.\n366|- A cache invalidation failure must not fail a committed write. It costs one stale\n367| aggregate for 60 seconds rather than a duplicate transaction from a client retry.\n368|- Soft delete over hard delete for anything history references.\n369|\n370|### 4.3 Localisation\n371|\n372|- Defaults are `en_IN`, `INR`, `Asia/Kolkata`. Every account, family, budget and\n373| transaction carries its own currency. No conversion is offered or implied.\n374|- Voice input is Tamil, English and mixed. Normalisation to English is for storage\n375| and reporting; the original utterance is preserved.\n376|\n377|### 4.4 Performance\n378|\n379|- List endpoints are paginated and indexed. The transaction list is keyset\n380| paginated because offset paging silently duplicates and skips rows when a write\n381| lands mid-scroll.\n382|- Aggregations run in SQL. Fetch-all-then-reduce is a defect, not a style choice.\n383|- Hot paths get a named budget before they get an optimisation. None of the\n384| current endpoints has one yet, which is itself a gap.\n385|\n386|### 4.5 Observability\n387|\n388|- Structured logging through `src/lib/utils/logger.ts`. Failures log enough context\n389| to trace without recording full transaction descriptions at info level.\n390|- Sentry is wired through the Next.js 16 instrumentation convention and no-ops\n391| when the DSN is unset.\n392|- PostHog is the analytics provider, proxied through `/ingest`. Tracked events:\n393| `login_completed`, `signup_completed`, `ai_message_sent`, `checkout_started`.\n394|- **Planned:** an audit trail for assistant-authored writes. Today a write records\n395| no source, token or tool call, so a bad assistant write cannot be attributed.\n396|\n397|### 4.6 Accessibility and UX\n398|\n399|- Shared empty, loading and error primitives must be used rather than ad hoc\n400| placeholders.\n401|- PaalStack UI conventions: Props-API-first components, theme tokens only, no\n402| native HTML tags where a component exists.\n403|\n404|---\n405|\n406|## 5. Success Metrics\n407|\n408|| Metric | Target | Status |\n409|| --- | --- | --- |\n410|| Voice extraction, usable, quiet room | measure the baseline first | 80% on 10 real cases |\n411|| Voice extraction, vehicle noise | above 70% or the feature is not shippable | no data |\n412|| Time to record a transaction by voice | under 10 seconds | unmeasured |\n413|| Unsafe writes (a wrong amount written without asking) | zero | zero on the current corpus |\n414|| Percentage of transactions categorised | above 90% | unmeasured |\n415|| API 5xx rate on core CRUD | below 0.5% | unmeasured |\n416|| MCP: tools callable from an external client | 7 | 0, not built |\n417|\n418|The honest state of this table is that most of it is unmeasured. Two real\n419|recordings produced one useful accuracy number and one guard fix. That is the\n420|foundation, not the proof.\n421|\n422|---\n423|\n424|## 6. Release Phasing\n425|\n426|### Phase 0: foundation (complete)\n427|\n428|Write path hardening with ownership, balance and idempotency. Voice harness with a\n429|scored corpus and two real recordings. Account type and date naming resolved.\n430|\n431|### Phase 1: backend other clients can use (complete)\n432|\n433|REST layer over the existing Server Actions, bearer-token auth through a request\n434|scope, keyset pagination, validated `familyId` filtering, per-user rate limits,\n435|and the dashboard, report, notification and family endpoints.\n436|\n437|### Phase 2: MCP server (current)\n438|\n439|Spike the SDK, reconcile this document, fix the request scope so a token caller\n440|never reads cookies, add the token table, then the read tools, then\n441|`add_transaction`. Design and findings in `docs/plans/2026-12-31-mcp-server.md`.\n442|\n443|### Phase 3: voice accuracy across noise conditions\n444|\n445|Record the vehicle, street and indoor-TV batches. The quiet-room result is a\n446|ceiling and vehicle noise decides whether voice capture is viable in the field.\n447|This is the phase that determines whether the product premise holds.\n448|\n449|### Phase 4: mobile\n450|\n451|React Native client on the same REST API. It waits on Phase 2 and Phase 3, because\n452|building a second client on an unmeasured foundation inherits the holes.\n453|\n454|### Phase 5: the gaps named in §2.2\n455|\n456|Apply the `tags` filter or remove it from the schema, extend cursor pagination,\n457|move rate limiting to a shared store, fix the `budgetProgress` query pattern, and\n458|build the notification producers.\n459|\n460|---\n461|\n462|## 7. Open Questions\n463|\n464|1. **Should categorisation be required** for income and expense? It is optional at\n465| the schema level and the product wants it for reporting quality.\n466|2. **What happens to historical transactions when a family is deleted?** The schema\n467| is asymmetric: most tables `SET NULL` on `family_id`, `loans` cascades. Confirm\n468| whether that is intended.\n469|3. **Ownership transfer for families.** Deferred in `assignableFamilyMemberRoles`\n470| as a separate, more sensitive flow. Needs design.\n471|4. **What runs the recurring-transaction scheduler?** Vercel Cron, a Supabase Edge\n472| Function with `pg_cron`, or an external worker. Not chosen.\n473|5. **How much provenance should an assistant-authored write record?** Token id,\n474| tool name, request id, client. Needs a decision before the MCP write tool is\n475| trusted with real money.\n476|6. **What may an assistant see?** Read tools send transaction history to a third\n477| party. There is no consent flow and no data-minimisation policy; the interim\n478| mitigation is a bounded date window rather than full history.", "total_lines": 478, "file_size": 25276, "truncated": false, "is_binary": false, "is_image": false, "not_found": false}
+# PaalStack Finance: Product Requirements Document
+
+|                  |                                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| **Status**       | Draft v2.1                                                                             |
+| **Owner**        | PaalStack Finance team                                                                 |
+| **Last updated** | 2026-12-31                                                                             |
+| **Supersedes**   | v1.0 (2026-07-09), a repo audit that described a web-only product without voice or MCP |
+
+> v1.0 was written as an audit of the codebase as it stood in July. It listed
+> native mobile as a non-goal and had no mention of voice or MCP, because neither
+> existed. The product direction has since changed and that document would send a
+> new contributor the wrong way. This version describes what is being built now
+> and keeps the audit discipline: every "implemented" claim below cites the code
+> that proves it, and anything not built is marked **Planned**.
+
+---
+
+## 1. Overview
+
+PaalStack Finance is a voice-first personal and family money tracker. The intended
+use is that a person speaks a transaction in the language they actually use for
+money, Tamil or English or a mix of both, and it is recorded, categorised and
+queryable without typing. The web app is the first client, not the product.
+
+The long-term shape is an independent backend that any assistant can drive. That
+is why MCP comes before mobile: if an external assistant can read and write the
+ledger through a documented interface, a mobile app is a second client of
+something already proven, not a bet that the backend is right.
+
+Built on Next.js 16 (App Router, `src/proxy.ts` request proxy, not a
+`middleware.ts`), React 19, Supabase for Auth, Postgres and RLS, Drizzle ORM,
+TanStack Query, Zod, and the Vercel AI SDK against an OpenAI-compatible endpoint.
+
+### 1.1 Problem statement
+
+Individuals and families lack one trustworthy place to see and record their money.
+The specific failures this product targets:
+
+- Recording a transaction takes too long, so people do not do it, so the data is
+  incomplete and the reports are worthless.
+- People think about money in Tamil or Tanglish. Apps that require English
+  transaction entry lose the people who most need a tracker.
+- A household has shared money but individual accounts, and existing tools either
+  share everything or share nothing.
+- Insights arrive as static dashboards rather than as an answer to a question
+  asked in the moment.
+
+### 1.2 Goals
+
+1. Make recording a transaction take under ten seconds, by voice, in Tamil or
+   English.
+2. Never write a financial fact the user did not say. A missing amount is a
+   question, not a zero.
+3. Give every user one accurate view of balances across accounts.
+4. Let families share a financial view with per-member roles and RLS boundaries
+   that hold under a bearer token as well as a browser session.
+5. Expose the backend through a documented interface so an external assistant and
+   a mobile app are both clients of the same thing.
+6. Measure extraction accuracy per language and per noise condition, and publish
+   the number rather than describing the feature as working.
+
+### 1.3 Non-goals
+
+- Bank-account aggregation or any automatic sync. Balances are entered or moved
+  by transactions this system records.
+- Multi-currency conversion. Each account and family carries one currency and
+  there is no FX engine.
+- Investment portfolio tracking beyond the generic `investment` account type.
+- Tax filing or tax advice.
+- Hindi and Telugu voice input. Deferred by the owner on 2026-12-30; see §3.2.
+- Deleting transactions through an assistant. See §3.13.
+
+### 1.4 Target users
+
+| Persona              | Description                                       | Key needs                                        |
+| -------------------- | ------------------------------------------------- | ------------------------------------------------ |
+| **Voice-first user** | Records spending by speaking, in Tamil or English | Fast capture, correct amount, no typing          |
+| **Solo budgeter**    | Tracks personal spend and savings                 | Clear dashboard, budget alerts                   |
+| **Household admin**  | Creates a Family, invites spouse or dependents    | Shared accounts, role control, invite flow       |
+| **Family member**    | Joins by invite code, contributes transactions    | Correct read and write scope by role             |
+| **Borrower**         | Has active loans and EMIs                         | Loan schedule, payment tracking, due reminders   |
+| **Assistant user**   | Drives the ledger from ChatGPT, Claude or Cursor  | A documented interface, a token, tools that work |
+
+---
+
+## 2. Current State
+
+Verified against the code on 2026-12-31.
+
+| Area                                                      | Status                                   | Evidence                                                                                                                  |
+| --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Auth: signup, login, reset, signout, email callback       | Implemented                              | `src/lib/actions/auth-actions.ts`, `src/app/(auth)/**`, `src/app/auth/callback/route.ts`                                  |
+| Session refresh and route protection                      | Implemented                              | `src/proxy.ts`, `src/lib/supabase/middleware.ts`                                                                          |
+| DB schema, RLS, migrations                                | Implemented                              | `src/lib/db/schema/**` (18 files), `src/lib/db/migrations/**` (18 files, `0000` to `0017`)                                |
+| Write path: ownership, family scope, balance, idempotency | Implemented                              | `src/lib/actions/_shared/ownership.ts`, `src/lib/actions/_shared/balance.ts`, `src/lib/actions/_shared/idempotency.ts`    |
+| REST API                                                  | Implemented                              | 37 route files under `src/app/api/**`, contract in `docs/API_CONTRACT.md`                                                 |
+| Bearer-token auth for non-cookie clients                  | Implemented                              | `src/lib/api/auth.ts`, `src/lib/auth/request-scope.ts`                                                                    |
+| Rate limiting                                             | Implemented, per-process only            | `src/lib/api/rate-limit.ts`, `src/lib/ai/rate-limit.ts`, `src/lib/utils/rate-limit.ts`                                    |
+| Family create, join, roles                                | Implemented both browser-direct and REST | `src/features/family/**`, `src/app/api/families/**`                                                                       |
+| Dashboard, reports, notifications reads                   | Implemented                              | `src/app/api/{dashboard,reports,notifications}/**`                                                                        |
+| Voice extraction and write guard                          | Implemented and measured                 | `src/lib/voice/**`, results in `src/lib/voice/README.md`                                                                  |
+| AI assistant chat with tool calling                       | Implemented                              | `src/lib/ai/**`, `src/app/api/ai/**`                                                                                      |
+| Subscriptions and billing                                 | Implemented (Stripe)                     | `src/lib/billing/**`, `src/app/api/subscriptions/**`                                                                      |
+| MCP server                                                | Implemented, 7 tools                     | `src/app/api/mcp/route.ts`, `src/lib/mcp/**`, `@modelcontextprotocol/server` 2.6.0 in `package.json`; contract section 15 |
+| Mobile app                                                | **Not built**                            | Single Next.js app, no monorepo or `apps/` directory                                                                      |
+| Notification producers                                    | **Not built**                            | Routes read and mark read; nothing creates a notification outside the seed                                                |
+| Recurring auto-post                                       | **Not built**                            | Schema and validation only; needs a scheduler                                                                             |
+
+### 2.1 Resolved defects from v1.0
+
+1. **Account type enum mismatch.** Resolved. The app-facing Zod set
+   (`checking, savings, credit_card, cash, investment, loan, other`) is canonical
+   end to end, migrated in `0010_accounts_align_account_type_enum.sql`.
+2. **`transaction_date` vs `date`.** Resolved at the boundary: the DB column is
+   `transaction_date`, the wire field is `date`. `src/hooks/queries/use-transactions.ts`
+   now selects `transaction_date` directly.
+3. **Stale loans comment.** Removed; `src/features/loans/types.ts` no longer claims
+   the tables do not exist.
+4. **`/reset-password` not in the route lists.** Left reachable on purpose, because
+   the reset deep link arrives before a session exists.
+
+### 2.2 Known defects open today
+
+1. **`tags` filter is accepted and not applied.** `transactionFilterSchema` allows
+   it; the query ignores it. A caller filtering by tag silently gets unfiltered
+   rows. Named in `src/lib/api/README.md` rather than fixed.
+2. **Cursor pagination is partial.** `transactions` and `notifications` are keyset
+   paginated; `accounts`, `budgets`, `categories`, `loans` and
+   `recurring-transactions` still return bare arrays.
+3. **The rate limiter is in-process.** On N serverless instances the effective
+   limit is N times the configured value, and it resets on redeploy.
+4. **`budgetProgress` runs one aggregate per active budget.** With five budgets
+   that is roughly twelve queries per call, each re-resolving family scope
+   (`src/lib/api/reports.ts:264`).
+5. **No request body size cap** on the REST routes beyond the Server Action limit.
+
+---
+
+## 3. Functional Requirements
+
+Field-level shapes live in `docs/API_CONTRACT.md`. This section covers behaviour.
+
+### 3.1 Authentication and profile
+
+- Email and password through Supabase Auth, with email confirmation and password
+  reset through `/auth/callback`.
+- A `profiles` row is upserted on first sign-in (`ensureProfile`), carrying
+  `currency` (default `INR`) and `timezone` (default `Asia/Kolkata`).
+- Two credential types resolve to the same authenticated user: a browser session
+  cookie, and an `Authorization: Bearer` token verified server-side. A bad bearer
+  token is a hard 401 and never falls through to cookies.
+- **Planned:** OAuth providers, and a profile settings page (the schema supports
+  name, avatar, currency and timezone; there is no UI).
+
+### 3.2 Voice transaction capture
+
+The product decision that shapes everything else: voice is the primary entry path
+and it must be trustworthy before it is fast.
+
+- **Languages in scope: Tamil, English, and mixed Tamil-English.** Hindi and Telugu
+  are deferred. The extraction prompt and the amount parser still understand them
+  and the unit tests still cover Devanagari and Telugu script, so widening the
+  scope is adding cases back to the corpus, not a rewrite
+  (`src/lib/voice/scope.ts`).
+- Speech is transcribed, the transcript is extracted into a structured
+  transaction, and a guard decides whether to write, ask, or refuse.
+- **Never silently invent missing financial information.** A missing amount or an
+  unclear direction produces a question, never a zero and never a default.
+- A date is never null: when the user does not say one, the reference date is used
+  and the confirmation says so.
+- **Amounts are the failure mode that matters.** The guard refuses an amount that
+  cannot be traced to a spoken number, refuses a fragment of a composed number
+  ("two thousand five hundred" heard as 2000), asks on a fractional amount, and
+  reads income back from 1,000 rupees because nobody double-checks a plausible
+  salary credit.
+- Writes are not confirmed by a tap. The transaction is written, read back, and
+  left in a short undo window, with idempotency protecting against a retry.
+
+Measured, not claimed:
+
+| Input                             | Cases | Usable | Amount intact | Unsafe writes        |
+| --------------------------------- | ----- | ------ | ------------- | -------------------- |
+| Written text                      | 28    | 96.4%  | 28/28         | 0                    |
+| First recording, 75s, quiet room  | 7     | 100%   | 7/7           | 0                    |
+| Second recording, 49s, quiet room | 10    | 80%    | 8/10          | 0 (1 before the fix) |
+
+The second recording is the one that earned its keep: every failure was an income
+line, which found a guard hole that a case written by hand would not have. The
+corpus covers four noise conditions and only the quiet one has real audio, so the
+quiet-room number is a ceiling, not the expected field accuracy. Vehicle noise is
+the condition that decides whether this works at all and there is no data on it
+yet.
+
+### 3.3 Accounts
+
+- Account types are `checking, savings, credit_card, cash, investment, loan,
+other`, with name, currency, colour, icon and opening balance.
+- One account may be marked default, used as the preselected account when
+  recording.
+- Accounts archive rather than delete, so history stays intact.
+- Balance is maintained by the write path, not computed on read.
+
+### 3.4 Transactions
+
+- Types are `income`, `expense`, `transfer`. A transfer needs a source and a
+  destination and does not affect income or expense totals.
+- Status is `pending`, `completed` or `cancelled`. Only `completed` rows affect
+  balances and budgets.
+- Free-text description, notes, and up to ten tags.
+- Filtering by account, category, type, status, date range, amount range and text,
+  with keyset pagination on the transaction list.
+- **Balance semantics are enforced server-side inside one DB transaction:**
+  expense decrements, income increments, transfer moves between two accounts, and
+  an edit or delete reverses the prior effect before applying the new one. A
+  partial application is not possible.
+- **Idempotency:** a create accepts an idempotency key. The same key with the same
+  body returns the original row; the same key with a different body is a conflict.
+  This exists because a client retry after a timeout must not double-post.
+
+### 3.5 Categories
+
+- System categories are seeded, shared, and not editable. Users create their own.
+- One level of nesting through `parentId`. No sub-sub-categories, because
+  reporting gets ambiguous and nobody has asked for it.
+
+### 3.6 Budgets
+
+- Scoped to a category or to all spending, and to a period: weekly, monthly,
+  quarterly, yearly or custom.
+- Progress is the sum of completed expenses in the category within the current
+  period window, against the budget amount.
+- Budgets may be family-scoped, so all members' spending counts toward one budget.
+- **Planned:** the `budget_alert` notification when spending crosses the
+  threshold. The read endpoints exist; nothing produces the alert yet.
+
+### 3.7 Recurring transactions
+
+- A template with account, category, amount, type, frequency, start and end dates,
+  and a next run date.
+- **Planned:** automatic posting on the run date. It needs a scheduler that does
+  not exist in this repo, so today a user posts manually.
+
+### 3.8 Family sharing
+
+- A user creates a Family and becomes owner. Others join by invite code.
+- Roles are `owner > admin > member > viewer`. A viewer reads, a member writes
+  family-scoped data, an admin also manages members and settings, and the owner
+  also controls the family's existence.
+- Removing a member is a soft removal; history stays.
+- **Ownership transfer and family deletion are not built.** Both need a decision
+  about what happens to historical transactions; see §7.
+- Family operations exist twice on purpose: browser-direct through the Supabase
+  client and RLS, and through REST for clients that hold a token. The REST path
+  re-checks membership server-side rather than trusting RLS alone, because a
+  bearer token has no `auth.uid()`.
+
+### 3.9 Loans and EMIs
+
+- Lender, type, principal, interest rate, EMI amount, tenure, dates, and a running
+  remaining balance.
+- Payments are individual installments, optionally linked to a transaction, split
+  into principal, interest and late fee.
+- Loan lifecycle `active -> closed | defaulted | foreclosed`; payment lifecycle
+  `pending -> paid | late | missed`.
+- **Planned:** amortisation preview and EMI reminders.
+
+### 3.10 Dashboard and reports
+
+- Summary: total balance across non-archived accounts, income, expenses and net
+  savings for a period, defaulting to the current month.
+- Reports: spending by category, monthly trend, budget progress.
+- These are computed in SQL and returned as numbers. The browser previously
+  fetched every row in the period and summed in JavaScript, which is fine on a
+  laptop and wrong on a phone. Both paths now use the same currency helpers and
+  exclude non-completed rows, so the two cannot disagree about a total.
+
+### 3.11 AI assistant
+
+- Conversational assistant over the user's own data, streamed, gated by
+  `isAiEnabled()`.
+- Tool calling gives the model server-computed answers rather than letting it
+  guess. `userId` is closed over server-side and is never a model-controlled
+  input, so the model can ask questions but cannot choose whose data it reads.
+- Conversations persist per user.
+- Aggregates are cached per user for 60 seconds and invalidated on write, so
+  "how much did I spend" is correct right after logging an expense.
+- Rate limited by subscription plan.
+- **Planned:** proactive insights outside the chat, and family-wide AI context.
+  Today the tools are user-scoped, which means a family member's assistant does
+  not see the household view.
+
+### 3.12 Notifications
+
+- Types: `budget_alert, loan_due, emi_reminder, low_balance, family_invite,
+subscription, ai_insight, system`.
+- In-app centre with unread count and mark-read, available over REST including a
+  dedicated unread-count endpoint for a badge.
+- **No producer exists.** The endpoints work and are tested; nothing creates a
+  notification outside the seed script. Until the budget-alert and EMI-reminder
+  logic lands, this is four working endpoints reading an empty table.
+
+### 3.13 MCP server (Stage 1, built)
+
+The integration layer that makes the backend independent of any one client.
+
+- One endpoint, `POST /api/mcp`, speaking Streamable HTTP, inside the existing
+  Next.js app. Not a separate service: a separate process would call our own REST
+  API over the network to reach functions it could import, and would need a
+  credential it does not have.
+- **Seven tools**, not the twelve originally sketched:
+  `get_accounts`, `get_transactions`, `get_transaction`, `get_spending_summary`,
+  `get_budget_status`, `get_categories`, and `add_transaction`. The four report
+  tools collapse into one aggregate question, and `get_accounts` plus
+  `get_categories` exist because a write tool with no way to discover its foreign
+  keys fails on first use.
+- **`add_transaction` takes structured fields, not an utterance.** The write guard
+  compares an extracted amount against what the speaker said. Over MCP the model
+  authors both the utterance and the arguments, so that check is satisfied by
+  construction and is not an authorisation boundary. Structured input is validated
+  deterministically instead, and the idempotency key is required.
+- **The confirmation names the account**, because a correct amount posted to the
+  wrong account corrupts two balances with no visible symptom.
+- Auth is a per-user token, `pfm_` prefixed, stored as a SHA-256 hash, with
+  read/write scopes and a mandatory expiry. Revocable. Never logged.
+- **Explicitly out of scope:** OAuth and dynamic client registration, delete or
+  update tools, a token management UI, stdio transport, resources and prompts.
+- **Not promised:** ChatGPT. Its custom-connector auth modes were not verified, so
+  the target is Claude Desktop, Cursor, Hermes and any client that accepts a static
+  bearer header.
+- Full design in `docs/plans/2026-12-31-mcp-server.md`.
+
+### 3.14 Subscriptions and billing
+
+- Plans `free, pro, family, enterprise`; monthly or yearly. Stripe handles
+  Checkout, the Customer Portal and webhooks. The local row stays the source of
+  truth so no read path calls Stripe synchronously.
+- Price IDs come from `STRIPE_PRICE_*`; a plan without a configured price throws
+  rather than silently doing nothing.
+- **Planned:** trials, and feature gating beyond the AI message caps.
+
+---
+
+## 4. Non-Functional Requirements
+
+### 4.1 Security and data isolation
+
+- RLS is the primary boundary for Supabase-client access. Any REST route must
+  either query as the requesting user or independently re-check ownership and
+  family membership before touching Drizzle with a privileged connection.
+- A bearer token is verified with `supabase.auth.getUser(token)`, never decoded
+  locally. A locally decoded JWT is an unverified claim.
+- Reads use the same ownership predicate as writes. A read scoped differently from
+  a write produces rows a user can see but not edit, or the reverse.
+- No cross-user or cross-family leakage, including through the AI context and
+  notification payloads.
+- Auth rate limiting must move to a shared store before horizontal scaling. The
+  in-memory limiter is single-instance.
+- No secrets in the repo. `.env.example` holds placeholders only.
+
+### 4.2 Data integrity
+
+- Money is `numeric(15,2)` in Postgres. Arithmetic goes through
+  `src/lib/utils/currency.ts` (`roundCurrency`, `sumAmounts`), never raw floats.
+- Balance mutation is one DB transaction. A failure mid-way leaves nothing applied.
+- A cache invalidation failure must not fail a committed write. It costs one stale
+  aggregate for 60 seconds rather than a duplicate transaction from a client retry.
+- Soft delete over hard delete for anything history references.
+
+### 4.3 Localisation
+
+- Defaults are `en_IN`, `INR`, `Asia/Kolkata`. Every account, family, budget and
+  transaction carries its own currency. No conversion is offered or implied.
+- Voice input is Tamil, English and mixed. Normalisation to English is for storage
+  and reporting; the original utterance is preserved.
+
+### 4.4 Performance
+
+- List endpoints are paginated and indexed. The transaction list is keyset
+  paginated because offset paging silently duplicates and skips rows when a write
+  lands mid-scroll.
+- Aggregations run in SQL. Fetch-all-then-reduce is a defect, not a style choice.
+- Hot paths get a named budget before they get an optimisation. None of the
+  current endpoints has one yet, which is itself a gap.
+
+### 4.5 Observability
+
+- Structured logging through `src/lib/utils/logger.ts`. Failures log enough context
+  to trace without recording full transaction descriptions at info level.
+- Sentry is wired through the Next.js 16 instrumentation convention and no-ops
+  when the DSN is unset.
+- PostHog is the analytics provider, proxied through `/ingest`. Tracked events:
+  `login_completed`, `signup_completed`, `ai_message_sent`, `checkout_started`.
+- **Planned:** an audit trail for assistant-authored writes. Today a write records
+  no source, token or tool call, so a bad assistant write cannot be attributed.
+
+### 4.6 Accessibility and UX
+
+- Shared empty, loading and error primitives must be used rather than ad hoc
+  placeholders.
+- PaalStack UI conventions: Props-API-first components, theme tokens only, no
+  native HTML tags where a component exists.
+
+---
+
+## 5. Success Metrics
+
+| Metric                                                | Target                                    | Status                           |
+| ----------------------------------------------------- | ----------------------------------------- | -------------------------------- |
+| Voice extraction, usable, quiet room                  | measure the baseline first                | 80% on 10 real cases             |
+| Voice extraction, vehicle noise                       | above 70% or the feature is not shippable | 80% on 10 real cases (WER 50.2%) |
+| Time to record a transaction by voice                 | under 10 seconds                          | unmeasured                       |
+| Unsafe writes (a wrong amount written without asking) | zero                                      | zero on the current corpus       |
+| Percentage of transactions categorised                | above 90%                                 | unmeasured                       |
+| API 5xx rate on core CRUD                             | below 0.5%                                | unmeasured                       |
+| MCP: tools callable from an external client           | 7                                         | 7, verified against production   |
+
+The honest state of this table is that most of it is unmeasured. Four real
+recordings, one per noise condition, produced the accuracy numbers; the street
+batch also found a guard hole that is now closed. Nothing here is a validated
+product number: every figure rests on one speaker, one phone and one session
+per condition.
+
+---
+
+## 6. Release Phasing
+
+### Phase 0: foundation (complete)
+
+Write path hardening with ownership, balance and idempotency. Voice harness with a
+scored corpus and two real recordings. Account type and date naming resolved.
+
+### Phase 1: backend other clients can use (complete)
+
+REST layer over the existing Server Actions, bearer-token auth through a request
+scope, keyset pagination, validated `familyId` filtering, per-user rate limits,
+and the dashboard, report, notification and family endpoints.
+
+### Phase 2: MCP server (complete)
+
+Seven tools behind `POST /api/mcp`, per-user `pfm_` tokens with read and write
+scopes and a mandatory expiry, token management routes and CLI, and 82 live
+checks passing against production. Design and findings in
+`docs/plans/2026-12-31-mcp-server.md`.
+
+### Phase 3: voice accuracy across noise conditions (in progress)
+
+All four conditions now have a figure: quiet 80% and 100% on two memos, vehicle
+80%, indoor-TV 70%, street 90%. What is still open is the input side, not the
+scoring side: 10 of the 40 prompts (all quiet-room) have no audio, and the
+recogniser is the binding constraint at every noise level. This is the phase
+that determines whether the product premise holds.
+
+### Phase 4: mobile
+
+React Native client on the same REST API. It waits on Phase 2 and Phase 3, because
+building a second client on an unmeasured foundation inherits the holes.
+
+### Phase 5: the gaps named in §2.2
+
+Apply the `tags` filter or remove it from the schema, extend cursor pagination,
+move rate limiting to a shared store, fix the `budgetProgress` query pattern, and
+build the notification producers.
+
+---
+
+## 7. Open Questions
+
+1. **Should categorisation be required** for income and expense? It is optional at
+   the schema level and the product wants it for reporting quality.
+2. **What happens to historical transactions when a family is deleted?** The schema
+   is asymmetric: most tables `SET NULL` on `family_id`, `loans` cascades. Confirm
+   whether that is intended.
+3. **Ownership transfer for families.** Deferred in `assignableFamilyMemberRoles`
+   as a separate, more sensitive flow. Needs design.
+4. **What runs the recurring-transaction scheduler?** Vercel Cron, a Supabase Edge
+   Function with `pg_cron`, or an external worker. Not chosen.
+5. **How much provenance should an assistant-authored write record?** Token id,
+   tool name, request id, client. Needs a decision before the MCP write tool is
+   trusted with real money.
+6. **What may an assistant see?** Read tools send transaction history to a third
+   party. There is no consent flow and no data-minimisation policy; the interim
+   mitigation is a bounded date window rather than full history.
