@@ -20,6 +20,7 @@ import {
   budgets,
   categories,
   familyMembers,
+  loanPayments,
   loans,
   recurringTransactions,
   transactions,
@@ -107,7 +108,7 @@ const familyNarrowing = (
  * `user_id` / `family_id` pair, and typing it to one table's columns would force
  * a cast per call site, which is how a wrong column gets passed silently.
  */
-const readableScope = (
+export const readableScope = (
   userIdColumn: AnyColumn,
   familyColumn: AnyColumn,
   userId: string,
@@ -329,6 +330,26 @@ export const findLoan = async (userId: string, id: string) => {
     .where(and(eq(loans.id, id), readableScope(loans.userId, loans.familyId, userId, familyIds)))
     .limit(1);
   return row ?? null;
+};
+
+/**
+ * Payments against one loan, newest first.
+ *
+ * Reached through `findLoan` first, so a caller who cannot read the loan gets a
+ * 404 before any payment rows are touched. Filtering payments by `loanId` alone
+ * would be enough to return nothing for a stranger, but "nothing" and "not yours"
+ * would then look identical to the client, and a loan id is guessable enough that
+ * the distinction matters.
+ */
+export const listLoanPayments = async (userId: string, loanId: string) => {
+  const loan = await findLoan(userId, loanId);
+  if (!loan) return null;
+
+  return db
+    .select()
+    .from(loanPayments)
+    .where(eq(loanPayments.loanId, loanId))
+    .orderBy(desc(loanPayments.paymentDate), desc(loanPayments.createdAt));
 };
 
 /** Recurring rows are personal only — the table has no `family_id`. */

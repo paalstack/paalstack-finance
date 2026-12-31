@@ -1,10 +1,40 @@
 import { createLoanPaymentAction } from '@/lib/actions/loan-actions';
 import { authenticateRequest, withUser } from '@/lib/api/auth';
+import { listLoanPayments } from '@/lib/api/queries';
 import { enforceRateLimit } from '@/lib/api/rate-limit';
-import { failure, fromActionResult, handleRouteError, created } from '@/lib/api/respond';
+import { created, failure, fromActionResult, handleRouteError, ok } from '@/lib/api/respond';
 import { ERROR_CODES } from '@/lib/utils/error';
 
 type Context = { params: Promise<{ id: string }> };
+
+/**
+ * GET /api/loans/[id]/payments
+ *
+ * Every payment for the loan, newest first, not a page. A loan has at most a few
+ * hundred payments over its life, so a cursor here would be client work for no
+ * benefit. If a 30-year daily-paid mortgage makes that false, it becomes paginated.
+ *
+ * `listLoanPayments` returns `null` when the loan itself is not readable, which is
+ * a 404. Filtering payments by `loanId` alone would return an empty list for a
+ * stranger, and "no payments" versus "not your loan" are opposite fixes.
+ */
+export const GET = async (request: Request, context: Context) => {
+  const { auth, response } = await authenticateRequest(request);
+  if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'read');
+  if (limited) return limited;
+
+  const { id } = await context.params;
+
+  try {
+    const payments = await listLoanPayments(auth.user.id, id);
+    if (payments === null) return failure(404, ERROR_CODES.NOT_FOUND, 'Loan not found');
+    return ok(payments);
+  } catch (error) {
+    return handleRouteError(error);
+  }
+};
 
 /**
  * POST /api/loans/[id]/payments
