@@ -46,8 +46,17 @@ export const proxy = async (request: NextRequest) => {
   return supabaseResponse;
 };
 
+/**
+ * `/api` is excluded deliberately.
+ *
+ * Those routes authenticate themselves, and they accept a bearer token as well
+ * as a cookie. Running the middleware first would do a Supabase auth round trip
+ * that the route then repeats, and it would write session cookies onto a
+ * response meant for a mobile client that has no cookie jar. The middleware's
+ * job is redirecting browsers to /login; an API answers with 401 and says why.
+ */
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|api/.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

@@ -1,3 +1,4 @@
+import { logger } from '@/lib/utils/logger';
 import { type AppError } from '@/types';
 
 export const ERROR_CODES = {
@@ -108,10 +109,20 @@ export const toAppError = (error: unknown): AppError & { statusCode: number } =>
       statusCode: error.statusCode,
     };
   }
+  /**
+   * An unexpected `Error` is not a safe message to hand a client.
+   *
+   * A Postgres driver error carries the connection string, and a fetch failure
+   * carries the internal URL it tried. Returning `error.message` would put
+   * infrastructure detail in an HTTP response. `FinanceError` is the only type
+   * whose message was written to be read by a caller, and it is handled above;
+   * everything else gets a fixed string and is logged instead.
+   */
   if (error instanceof Error) {
+    logger.error('[toAppError] unexpected error', { message: error.message, stack: error.stack });
     return {
       code: ERROR_CODES.UNKNOWN_ERROR,
-      message: error.message,
+      message: 'An unexpected error occurred',
       statusCode: 500,
     };
   }

@@ -1,4 +1,6 @@
-import { unstable_cache, updateTag } from 'next/cache';
+import { revalidateTag, unstable_cache } from 'next/cache';
+
+import { logger } from '@/lib/utils/logger';
 
 /**
  * Per-user cache tag for the spend/budget/EMI aggregation queries backing
@@ -12,14 +14,39 @@ import { unstable_cache, updateTag } from 'next/cache';
 export const getFinanceCacheTag = (userId: string): string => `finance:${userId}`;
 
 /**
- * Uses `updateTag` (not `revalidateTag`) because every call site is a
- * Server Action mutating the user's own data — this is exactly the
- * read-your-own-writes case `updateTag` exists for: the tag expires
- * immediately instead of serving one more stale response under
- * stale-while-revalidate semantics.
+ * Invalidates the caller's cached aggregates.
+ *
+ * `revalidateTag`, not `updateTag`. `updateTag` reads better for
+ * read-your-own-writes, but it throws outside a Server Action:
+ *
+ *   updateTag can only be called from within a Server Action.
+ *
+ * That matters more than the naming, because this function is called *after*
+ * the database write has committed. A throw there does not roll the write back;
+ * it turns a successful commit into an error response, so the client believes
+ * the transaction failed, retries, and now the ledger has it twice. Every write
+ * path here — Server Action or REST route — must be able to call this.
+ *
+ * The `'max'` profile expires the tag immediately rather than serving one more
+ * stale response, which is the behaviour the original `updateTag` call was
+ * chosen for.
+ *
+ * Swallowed on failure for the same reason: a cache that cannot be invalidated
+ * costs one stale aggregate for at most 60 seconds (the `revalidate` window
+ * below). Failing the request would cost a duplicated transaction.
  */
 export const revalidateFinanceCache = (userId: string): void => {
-  updateTag(getFinanceCacheTag(userId));
+  try {
+    revalidateTag(getFinanceCacheTag(userId), 'max');
+  } catch (error) {
+    logger.warn(
+      '[revalidateFinanceCache] tag invalidation failed; aggregates may be stale for up to 60s',
+      {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    );
+  }
 };
 
 /** Wraps an aggregation query with a 60s cache scoped to one user, tagged for on-write invalidation. */

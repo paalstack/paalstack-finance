@@ -1,5 +1,5 @@
+import { currentSupabaseClient } from '@/lib/auth/request-scope';
 import { type FamilyMemberRole } from '@/lib/db/schema/family-members';
-import { createClient } from '@/lib/supabase/server';
 import { ForbiddenError, UnauthorizedError } from '@/lib/utils/error';
 
 import { canWriteFamilyData } from './role-rank';
@@ -28,7 +28,10 @@ export const getFamilyMembership = async (
   familyId: string,
   userId: string
 ): Promise<FamilyMembership | null> => {
-  const supabase = await createClient();
+  // Token-scoped on a bearer request, cookie-scoped in the browser. The role
+  // check must run as the same caller either way, or a mobile write would be
+  // authorized against the wrong session.
+  const supabase = await currentSupabaseClient();
   const { data, error } = await supabase
     .from('family_members')
     .select('family_id, role')

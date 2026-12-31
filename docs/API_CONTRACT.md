@@ -10,9 +10,12 @@
 > **Implementation status legend** used throughout this doc:
 > ✅ **Live** — exists today exactly as described.
 > 🆕 **Proposed** — target contract for a route that does not exist yet.
-> Everything under `/api/*` below is 🆕 unless marked otherwise. Only
-> `GET /api/health` and `GET /auth/callback` are ✅ live today outside the
-> resource routes described below.
+>
+> ✅ Live today: `GET /api/health`, `GET /auth/callback`, and the resource
+> routes for transactions, accounts, budgets, categories, loans and recurring
+> transactions (§4–§9), which accept either a session cookie or a bearer token.
+> The AI, families, notifications, reports and subscription routes (§10–§14)
+> remain 🆕.
 
 ---
 
@@ -71,12 +74,23 @@ subclass is converted to this envelope automatically — handlers should
 
 ### 1.3 Authentication
 
-- All `/api/*` routes require a valid Supabase session, resolved server-side via
-  `requireAuth()` (`src/lib/auth/session.ts`) reading the Supabase SSR
-  cookie. There is no separate API-key/bearer-token auth in this contract;
-  browser and any future mobile client authenticate the same way session
-  cookies do today (Supabase SSR).
+- All `/api/*` routes require a valid Supabase session. Two mechanisms are
+  accepted, and a bearer token wins when both are present:
+  - `Authorization: Bearer <access token>` — mobile and MCP. Verified with
+    `supabase.auth.getUser(token)`, a real call to the auth server. The token is
+    never decoded locally: a locally decoded JWT is an unverified claim, so
+    anyone could put any `sub` in a string they signed themselves.
+  - Supabase SSR session cookie — the web app.
+- A present-but-invalid bearer token is a hard `401`. It does not fall through
+  to the cookie jar, because on a shared machine that would authenticate the
+  request as whoever that browser session belongs to.
 - Missing/invalid session → `401 UNAUTHORIZED`.
+- Route handlers call the existing Server Actions rather than reimplementing
+  them. The authenticated user is published through an `AsyncLocalStorage`
+  request scope (`src/lib/auth/request-scope.ts`), which is what
+  `requireAuth()` reads, so ownership, family scope and idempotency stay in one
+  place. Per-request rather than module-level, so two concurrent callers cannot
+  see each other's user.
 - Family-scoped write routes additionally call
   `requireFamilyRole(familyId, allowedRoles)` (`src/lib/auth/roles.ts`).
   Insufficient role → `403 FORBIDDEN`.
@@ -390,9 +404,20 @@ Backed by: `src/lib/db/schema/transactions.ts`,
 semantics, within the same DB transaction as the insert.
 
 **201 Created** → `Transaction`.
+
 **Errors:** `422 VALIDATION_ERROR` (including the transfer
 same-account/missing-destination refinement), `404 NOT_FOUND` (account
 doesn't belong to caller), `403 FORBIDDEN` (family role).
+
+> **Idempotency.** Send `Idempotency-Key: <uuid>` on any write. A retry with the
+> same key returns the original result and does not post a second transaction or
+> move the balance twice. This is what makes a flaky mobile network safe, and it
+> is why every write route forwards the header to the Server Action.
+>
+> **Status codes come from the domain, not the message.** A `FinanceError`
+> carries its own `statusCode` and `code`, and the HTTP layer uses them, so a
+> forbidden family write is a real `403` rather than a `422`. Collapsing the two
+> tells the client to fix a payload that was fine.
 
 ### 5.4 `GET /api/transactions/:id`
 
@@ -1056,20 +1081,20 @@ failure.
 
 ## 14. Summary Table
 
-| Resource                | Base path                                  | Auth                   | Family-scopable      | Status                                                  |
-| ----------------------- | ------------------------------------------ | ---------------------- | -------------------- | ------------------------------------------------------- |
-| Health                  | `/api/health`                              | none                   | —                    | ✅ Live                                                 |
-| Auth callback           | `/auth/callback`                           | Supabase code exchange | —                    | ✅ Live                                                 |
-| Accounts                | `/api/accounts`                         | session                | ✅                   | 🆕 Proposed                                             |
-| Categories              | `/api/categories`                       | session                | — (user or system)   | 🆕 Proposed                                             |
-| Transactions            | `/api/transactions`                     | session                | ✅                   | 🆕 Proposed                                             |
-| Budgets                 | `/api/budgets`                          | session                | ✅                   | 🆕 Proposed                                             |
-| Recurring Transactions  | `/api/recurring-transactions`           | session                | —                    | 🆕 Proposed                                             |
-| Families                | `/api/families`                         | session + role         | n/a                  | 🆕 Proposed (parity with existing Supabase-direct flow) |
-| Loans                   | `/api/loans`                            | session                | ✅                   | 🆕 Proposed                                             |
-| Loan Payments           | `/api/loans/:id/payments`               | session                | ✅ (inherits loan)   | 🆕 Proposed                                             |
+| Resource                | Base path                            | Auth                   | Family-scopable      | Status                                                  |
+| ----------------------- | ------------------------------------ | ---------------------- | -------------------- | ------------------------------------------------------- |
+| Health                  | `/api/health`                        | none                   | —                    | ✅ Live                                                 |
+| Auth callback           | `/auth/callback`                     | Supabase code exchange | —                    | ✅ Live                                                 |
+| Accounts                | `/api/accounts`                      | session                | ✅                   | 🆕 Proposed                                             |
+| Categories              | `/api/categories`                    | session                | — (user or system)   | 🆕 Proposed                                             |
+| Transactions            | `/api/transactions`                  | session                | ✅                   | 🆕 Proposed                                             |
+| Budgets                 | `/api/budgets`                       | session                | ✅                   | 🆕 Proposed                                             |
+| Recurring Transactions  | `/api/recurring-transactions`        | session                | —                    | 🆕 Proposed                                             |
+| Families                | `/api/families`                      | session + role         | n/a                  | 🆕 Proposed (parity with existing Supabase-direct flow) |
+| Loans                   | `/api/loans`                         | session                | ✅                   | 🆕 Proposed                                             |
+| Loan Payments           | `/api/loans/:id/payments`            | session                | ✅ (inherits loan)   | 🆕 Proposed                                             |
 | Dashboard/Reports       | `/api/dashboard/*`, `/api/reports/*` | session                | ✅                   | 🆕 Proposed                                             |
-| AI Conversations & Chat | `/api/ai/*`                             | session                | — (user-scoped only) | ✅ Live                                                 |
-| Notifications           | `/api/notifications`                    | session                | —                    | 🆕 Proposed                                             |
-| Subscriptions           | `/api/subscriptions/*`                  | session                | — (user-scoped only) | ✅ Live                                                 |
-| Billing webhook         | `/api/webhooks/billing`                 | Stripe signature       | —                    | ✅ Live                                                 |
+| AI Conversations & Chat | `/api/ai/*`                          | session                | — (user-scoped only) | ✅ Live                                                 |
+| Notifications           | `/api/notifications`                 | session                | —                    | 🆕 Proposed                                             |
+| Subscriptions           | `/api/subscriptions/*`               | session                | — (user-scoped only) | ✅ Live                                                 |
+| Billing webhook         | `/api/webhooks/billing`              | Stripe signature       | —                    | ✅ Live                                                 |

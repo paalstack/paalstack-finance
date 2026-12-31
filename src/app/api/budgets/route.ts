@@ -1,0 +1,38 @@
+import { createBudgetAction } from '@/lib/actions/budget-actions';
+import { authenticateRequest, withUser } from '@/lib/api/auth';
+import { listBudgets } from '@/lib/api/queries';
+import { created, failure, fromActionResult, handleRouteError, ok } from '@/lib/api/respond';
+import { ERROR_CODES } from '@/lib/utils/error';
+
+export const GET = async (request: Request) => {
+  const { auth, response } = await authenticateRequest(request);
+  if (!auth) return response;
+
+  try {
+    return ok(await listBudgets(auth.user.id));
+  } catch (error) {
+    return handleRouteError(error);
+  }
+};
+
+export const POST = async (request: Request) => {
+  const { auth, response } = await authenticateRequest(request);
+  if (!auth) return response;
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return failure(400, ERROR_CODES.VALIDATION_ERROR, 'Request body must be valid JSON');
+  }
+
+  try {
+    const result = await withUser(auth, () => createBudgetAction(body as never));
+    if (!result.success) return fromActionResult(result);
+    return created(result.data, `/api/budgets/${result.data.id}`);
+  } catch (error) {
+    return handleRouteError(error);
+  }
+};
+
+export const dynamic = 'force-dynamic';

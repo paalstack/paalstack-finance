@@ -14,7 +14,12 @@ export const actionFailure = <T = never>(
   context?: string
 ): ActionResult<T> => {
   if (error instanceof FinanceError) {
-    return { success: false, error: error.message };
+    return {
+      success: false,
+      error: error.message,
+      code: error.code,
+      statusCode: error.statusCode,
+    };
   }
   logger.error(`[${context ?? 'action'}]`, { error });
   return { success: false, error: fallback };
