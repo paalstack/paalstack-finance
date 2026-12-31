@@ -535,10 +535,12 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
   - Files: `scripts/spike-mcp-sdk.ts`, `package.json`
   - Done: `@modelcontextprotocol/server` and `/client` both installed at 2.6.0. 16 assertions pass in
     two modes. See `### Spike results` below.
-- [ ] **T3 (P1, human: ~4h / CC: ~2h)**, auth, Fix the request scope so a token caller never reads cookies
+- [x] **T3 (P1)**, auth, Fix the request scope so a token caller never reads cookies
   - Surfaced by: CEO critical finding C1, `withUser` is gated on the token, `accessToken` is non-nullable, and `Bearer undefined` is sent
-  - Files: `src/lib/auth/request-scope.ts`, `src/lib/auth/session.ts`, `src/lib/api/auth.ts`, `src/lib/supabase/server.ts`
-  - Verify: cookie-vs-token test, valid cookie plus MCP token resolves to the token's user
+  - Files: `src/lib/auth/request-scope.ts`, `src/lib/auth/session.ts`, `src/lib/api/auth.ts`, `src/lib/auth/mcp-scope.test.ts`
+  - Done (commit `f5175a8`): `verifiedBy` discriminator, nullable `accessToken`, `withUser` scopes unconditionally, `currentSupabaseClient` throws only for an `mcp-token` scope, `ensureProfile` skipped for one. `src/lib/supabase/server.ts` needed no change.
+  - The cookie-vs-token test exists and passes. It caught a bug in the first version of the guard: that version threw for any scope without a token, which would have broken every cookie-authenticated REST request.
+  - Not done here, by decision: the `getFamilyMembership` refactor. T5's token lookup is its own Drizzle query instead.
 - [ ] **T4 (P1, human: ~1h / CC: ~30min)**, db, Add `mcp_tokens` as migration 0016 with scopes and a mandatory expiry
   - Surfaced by: CEO outside voice findings 5 and 20, no scopes, nullable expiry, self-minting RLS insert policy
   - Files: `src/lib/db/schema/mcp-tokens.ts`, `src/lib/db/migrations/0016_mcp_tokens.sql`
