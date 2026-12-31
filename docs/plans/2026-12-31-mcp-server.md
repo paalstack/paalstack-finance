@@ -582,10 +582,28 @@ Invalid transitions and what prevents them: an `mcp-token` scope cannot reach a 
   - Two deliberate choices recorded in code: `isExpired` uses `<=` at the boundary so a token whose
     expiry is exactly now is spent; and revocation is reported in preference to expiry when both are
     true, because that is the fact the user acted on.
-- [ ] **T6 (P1, human: ~4h / CC: ~2h)**, mcp, Six read tools and the `/api/mcp` route
+- [x] **T6 (P1)**, mcp, Six read tools and the `/api/mcp` route
   - Surfaced by: plan scope, reads are the low-risk half and they prove the transport
-  - Files: `src/lib/mcp/server.ts`, `src/lib/mcp/tools.ts`, `src/app/api/mcp/route.ts`
-  - Verify: `get_accounts` returns the caller's accounts through the Inspector
+  - Files: `src/lib/mcp/server.ts`, `src/lib/mcp/tools.ts`, `src/lib/mcp/auth.ts`, `src/app/api/mcp/route.ts`, `scripts/verify-mcp.ts`
+  - Done: six read tools (`get_accounts`, `get_categories`, `get_transactions`, `get_transaction`,
+    `get_spending_summary`, `get_budget_status`), each closed over a verified `userId` with no field
+    in which to ask for another. `POST /api/mcp` verifies the token itself before calling
+    `handler.fetch`, because the SDK verifies nothing. `GET`/`DELETE` answer 405: this endpoint is
+    stateless, so there is no session to stream or tear down.
+  - Verified end to end against production: 24 checks, real token, real MCP client over HTTP. No token
+    and a malformed token both 401 without reaching the transport; six tools listed and all declared
+    read-only; every tool returns the caller's data; an unknown id is an error result rather than an
+    empty one; a second user's token shares zero accounts and cannot read the first user's
+    transaction by id; a token revoked mid-session is refused on the next call. Two tokens created,
+    two removed, `mcp_tokens` back to zero rows.
+  - Tests: 22 tool-schema, 16 auth-gate, 8 route, plus the 31 from T5. 321 total.
+  - Two things found by running it rather than reading it: the verification script printed a correct
+    result and then hung on its own open handles (Drizzle pool plus the child `next start`), so a pass
+    was indistinguishable from a stall; it now calls `process.exit` explicitly. And `monthlyTrend` has
+    no family narrowing, so `get_spending_summary` says in its result that the trend covers everything
+    readable rather than silently ignoring `familyId` for one of its four outputs.
+  - Not in scope here: the write tool (T7), which is why this server cannot move money even if it is
+    deployed early.
 - [ ] **T7 (P1, human: ~4h / CC: ~2h)**, mcp, `add_transaction` with structured input, account-named read-back, required key
   - Surfaced by: CEO critical finding C2, C3, C4, C5, guard is not an authorization control, re-extraction is waste, key was optional, account was unnamed
   - Files: `src/lib/mcp/tools.ts`, `src/lib/mcp/tools.test.ts`
