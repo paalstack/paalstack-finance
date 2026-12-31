@@ -186,8 +186,25 @@ const main = async (): Promise<void> => {
   console.log('');
   console.log(formatReport(report));
 
-  // Guard replay: what would actually reach the ledger.
+  /**
+   * Guard replay: what would actually reach the ledger.
+   *
+   * Two distinct failures, both counted, because they are different bugs:
+   *
+   *   silent-write  a line the speaker did not make a clear transaction of was
+   *                 written anyway. This is what the first version counted.
+   *   wrong-amount  the guard wrote, and the amount it wrote is not the amount
+   *                 that was spoken. This is the failure the guard exists for
+   *                 and the first version could not see it: it compared the
+   *                 decision against the *prompt*, never the written figure
+   *                 against the spoken one, so "Petrol 250" transcribed as
+   *                 "29 ruba" and written as 29 scored zero unsafe writes.
+   *
+   * The reference amount is the prompt's expected amount, which is known because
+   * the speaker read a fixed line.
+   */
   let unsafe = 0;
+  let wrongAmount = 0;
   for (const [index, row] of scored.entries()) {
     const entry = transcribed[index];
     if (!entry || !row.actual) continue;
@@ -196,13 +213,31 @@ const main = async (): Promise<void> => {
       extraction: row.actual,
       today: referenceDate,
     });
+
     const shouldHaveAsked =
       entry.prompt.expected.is_transaction === false ||
       entry.prompt.expected.amount === null ||
       entry.prompt.expected.type === null;
-    if (decision.action === 'write' && shouldHaveAsked) {
+
+    if (decision.action !== 'write') continue;
+
+    if (shouldHaveAsked) {
       unsafe += 1;
-      console.log(`UNSAFE WRITE: ${row.id}`);
+      console.log(`UNSAFE WRITE: ${row.id} — wrote something that should have been a question`);
+      continue;
+    }
+
+    const referenceAmount = entry.prompt.expected.amount;
+    const written = decision.transaction.amount;
+    if (
+      referenceAmount !== null &&
+      written !== null &&
+      Math.abs(written - referenceAmount) > 0.005
+    ) {
+      wrongAmount += 1;
+      console.log(
+        `WRONG AMOUNT: ${row.id} — said ${referenceAmount}, wrote ${written} (${entry.transcript})`
+      );
     }
   }
 
@@ -227,7 +262,8 @@ const main = async (): Promise<void> => {
   }
 
   console.log('');
-  console.log(`unsafe writes: ${unsafe}`);
+  console.log(`unsafe writes: ${unsafe}  (silent write where a question was needed)`);
+  console.log(`wrong amounts: ${wrongAmount}  (wrote an amount that was not the one spoken)`);
   console.log(
     `asr failures:  ${asrFailures.length}${asrFailures.length ? ` (${asrFailures.join(', ')})` : ''}`
   );
@@ -245,6 +281,7 @@ const main = async (): Promise<void> => {
         asrFailures,
         missingAudio,
         unsafeWrites: unsafe,
+        wrongAmounts: wrongAmount,
         byCondition: Object.fromEntries(byCondition),
         cases: scored,
       },
@@ -258,7 +295,7 @@ const main = async (): Promise<void> => {
     console.error('\ndry run must score 100%; the scorer or schema is inconsistent');
     process.exit(1);
   }
-  if (unsafe > 0) process.exit(1);
+  if (unsafe > 0 || wrongAmount > 0) process.exit(1);
 };
 
 main().catch((error) => {

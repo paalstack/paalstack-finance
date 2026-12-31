@@ -132,9 +132,81 @@ def transcribe(model, path: Path) -> str:
     return " ".join(segment.text.strip() for segment in segments).strip()
 
 
+# Devanagari and Telugu digits, mapped to ASCII so a transcript that switches
+# script still compares on its numbers.
+# Tamil 0-9, Telugu 0-9, Devanagari 0-9: three contiguous runs of ten.
+_DIGITS = str.maketrans(
+    "".join(chr(c) for c in range(0x0BE6, 0x0BF0))
+    + "".join(chr(c) for c in range(0x0C66, 0x0C70))
+    + "".join(chr(c) for c in range(0x0966, 0x0970)),
+    "0123456789" * 3,
+)
+
+# Words that carry no identity. Stripped before comparison because "for", "the"
+# and "I" inflate the score of any two English lines against each other.
+_STOPWORDS = {
+    "i", "a", "an", "the", "for", "at", "on", "to", "of", "and", "my", "it",
+    "paid", "pay", "spent", "spend", "gave", "give", "bought", "buy",
+}
+
+
+def _normalise(text: str) -> str:
+    """
+    Lowercases, folds Indic digits to ASCII, and strips punctuation.
+
+    Script is deliberately preserved: two Tamil lines should compare as Tamil.
+    Only the characters that carry no phonetic identity are removed.
+    """
+    text = text.translate(_DIGITS).lower()
+    text = re.sub(r"[^\w\s\u0b80-\u0bff\u0c00-\u0c7f\u0900-\u097f]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _numbers(text: str) -> set[str]:
+    """Every numeric token in a line, digits only."""
+    return {n for n in re.findall(r"\d+(?:\.\d+)?", text.translate(_DIGITS))}
+
+
 def similarity(a: str, b: str) -> float:
-    """Cheap string similarity; good enough to identify which known line was read."""
-    return SequenceMatcher(None, a.lower(), b.lower()).ratio()
+    """
+    How likely `a` is a mangled hearing of `b`.
+
+    Plain `SequenceMatcher` on the raw strings is what produced four wrong labels
+    on the first vehicle memo. Whisper answered two Tamil lines in Telugu script
+    and one Tanglish line in Tamil script, so the *correct* pairings scored 0.11
+    to 0.41 while wrong pairings that happened to share English words scored
+    higher. A greedy assignment then handed line 7's audio to line 9's label.
+
+    Three changes, each aimed at that:
+
+      * stopwords removed, so "for the" does not make two English lines look alike
+      * numbers weighted, because an amount is the one token that identifies a
+        finance line and a matching number is strong evidence
+      * a script mismatch is not fatal: transliterated Tanglish and Tamil share
+        numbers and length even when the script differs
+
+    Still a heuristic. The caller keeps the below-threshold result unmatched
+    rather than guessing, and the operator reviews the mapping.
+    """
+    na, nb = _normalise(a), _normalise(b)
+    if not na or not nb:
+        return 0.0
+
+    base = SequenceMatcher(None, na, nb).ratio()
+
+    # Word-level overlap on the informative words.
+    wa = {w for w in na.split() if w not in _STOPWORDS and len(w) > 1}
+    wb = {w for w in nb.split() if w not in _STOPWORDS and len(w) > 1}
+    word_score = len(wa & wb) / max(1, min(len(wa), len(wb)))
+
+    # Numbers are the strongest signal a finance line offers.
+    num_a, num_b = _numbers(a), _numbers(b)
+    if num_a and num_b:
+        number_score = len(num_a & num_b) / max(1, min(len(num_a), len(num_b)))
+    else:
+        number_score = 0.5  # neither line has a number; do not reward or punish
+
+    return 0.4 * base + 0.25 * word_score + 0.35 * number_score
 
 
 def main() -> int:
@@ -150,6 +222,9 @@ def main() -> int:
     parser.add_argument("--model", default="large-v3")
     parser.add_argument("--dry-split", action="store_true",
                         help="split and list segments without transcribing")
+    parser.add_argument("--only", default=None,
+                        help="comma-separated 1-based segment numbers to transcribe; "
+                             "the rest reuse the transcript already in transcripts.json")
     args = parser.parse_args()
 
     source = Path(args.input)
@@ -217,9 +292,34 @@ def main() -> int:
     print(f"loading {args.model}...", file=sys.stderr)
     model = WhisperModel(args.model, device="cpu", compute_type="int8")
 
+    wanted = None
+    if args.only:
+        wanted = {int(x) for x in args.only.split(",") if x.strip()}
+
+    transcripts_path = Path(args.dir) / "transcripts.json"
+    existing = json.loads(transcripts_path.read_text()) if transcripts_path.exists() else {}
+
     for segment in segments:
+        line_no = segment["index"] + 1
+        if wanted is not None and line_no not in wanted:
+            # Reuse whatever a previous run already transcribed for this line.
+            segment["heard"] = ""
+            print(f"  seg {line_no}: skipped (--only)", file=sys.stderr)
+            continue
         segment["heard"] = transcribe(model, segment["path"])
-        print(f"  seg {segment['index'] + 1}: {segment['heard'][:70]!r}", file=sys.stderr)
+        print(f"  seg {line_no}: {segment['heard'][:70]!r}", file=sys.stderr)
+
+    # A skipped segment takes its label from position, and its transcript from
+    # whatever the file already holds for that prompt id.
+    if wanted is not None and len(segments) == len(batch):
+        for segment, prompt in zip(segments, batch):
+            if segment["heard"] == "":
+                segment["heard"] = existing.get(prompt["id"]) or ""
+                print(
+                    f"  seg {segment['index'] + 1}: reused {prompt['id']} -> "
+                    f"{segment['heard'][:55]!r}",
+                    file=sys.stderr,
+                )
 
     # Greedy assignment: best similarity first, each prompt used at most once.
     # Greedy rather than Hungarian because the lists are small and a human
@@ -233,6 +333,7 @@ def main() -> int:
 
     assigned_segments: dict[int, str] = {}
     assigned_prompts: set[str] = set()
+    scores: dict[int, float] = {}
     for score, seg_index, prompt_id in pairs:
         if seg_index in assigned_segments or prompt_id in assigned_prompts:
             continue
@@ -241,10 +342,59 @@ def main() -> int:
             continue
         assigned_segments[seg_index] = prompt_id
         assigned_prompts.add(prompt_id)
+        scores[seg_index] = score
+
+    # ── Cross-check against order ────────────────────────────────────────────
+    # The script prints the lines in sequence and the speaker reads them in that
+    # order, so segment N is line N unless a line was skipped. Similarity alone
+    # cannot be trusted across scripts: on the first vehicle memo whisper
+    # answered two Tamil lines in Telugu script and one Tanglish line in Tamil
+    # script, and the correct pairings scored 0.11-0.41 while wrong ones sharing
+    # English words scored higher.
+    #
+    # So when the counts agree, order wins and every disagreement with the
+    # similarity result is printed. When they disagree, order is not a safe
+    # assumption (a skipped line would shift every label after it), so the
+    # similarity result stands and unmatched lines stay unmatched.
+    order_conflicts = []
+    if len(segments) == len(batch):
+        for segment, prompt in zip(segments, batch):
+            seg_index = segment["index"]
+            similar_id = assigned_segments.get(seg_index)
+            if similar_id != prompt["id"]:
+                order_conflicts.append(
+                    (seg_index + 1, prompt["id"], similar_id,
+                     scores.get(seg_index), similarity(segment["heard"], prompt["say"]))
+                )
+            assigned_segments[seg_index] = prompt["id"]
+            scores[seg_index] = similarity(segment["heard"], prompt["say"])
+        assigned_prompts = {p["id"] for p in batch}
 
     by_id = {p["id"]: p for p in batch}
     transcripts_path = Path(args.dir) / "transcripts.json"
     transcripts = json.loads(transcripts_path.read_text()) if transcripts_path.exists() else {}
+
+    if order_conflicts:
+        print("", file=sys.stderr)
+        print(
+            f"NOTE: {len(order_conflicts)} segment(s) where transcription similarity "
+            f"disagreed with reading order. Order was used, because the script is read "
+            f"in sequence. Spot-check these:",
+            file=sys.stderr,
+        )
+        for line_no, by_order, by_sim, sim_score, order_score in order_conflicts:
+            print(
+                f"  line {line_no}: order says {by_order}, similarity said "
+                f"{by_sim or 'nothing'} ({sim_score or 0:.2f}) vs {order_score:.2f}",
+                file=sys.stderr,
+            )
+    elif len(segments) == len(batch):
+        print("", file=sys.stderr)
+        print(
+            "order and similarity agree on every segment; labels are positional "
+            "and corroborated",
+            file=sys.stderr,
+        )
 
     print("", file=sys.stderr)
     print("assignments:", file=sys.stderr)

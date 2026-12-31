@@ -76,17 +76,41 @@ the corpus and recording them, not a rewrite.
 
 ## Current results
 
-Two real recordings so far, both in a quiet room, scored on the in-scope set.
+Scored on the in-scope set, per condition, never blended. The condition column is
+the one that matters: a quiet room measures the ceiling, and the product lives
+outdoors.
 
-| Recording         | Cases | usable | amount | unsafe writes            |
-| ----------------- | ----- | ------ | ------ | ------------------------ |
-| first memo (75s)  | 7     | 100%   | 7/7    | 0                        |
-| second memo (49s) | 10    | 80%    | 8/10   | 0 (was 1 before the fix) |
+| Condition | Recording         | Cases | usable | amount intact | WER   | wrong amounts |
+| --------- | ----------------- | ----- | ------ | ------------- | ----- | ------------- |
+| quiet     | first memo (75s)  | 7     | 100%   | 7/7           | —     | 0             |
+| quiet     | second memo (49s) | 10    | 80%    | 8/10          | —     | 0             |
+| vehicle   | memo 4 (46s)      | 10    | 80%    | 8/10          | 50.2% | 1             |
 
-Written text, 28 cases: 96.4% usable, amount 28/28, 0 unsafe writes.
+Written text, 28 cases: 96.4% usable, amount 28/28, 0 wrong amounts.
 
-The second memo is the one that earned its keep. It found a guard hole that the
-first one missed entirely.
+The vehicle batch is the first non-quiet measurement, and the first one where the
+recogniser is the binding constraint rather than the extractor:
+
+- **WER 50.2%.** Masked WER 43.7% (numbers collapsed), literal WER 98% (script
+  compared without romanisation). The gap between masked and literal is script,
+  not sound: whisper answered two Tamil lines in Telugu script and one Tanglish
+  line in Tamil script. Extraction still got 8/10, which is why WER alone would
+  have overstated the damage.
+- **Both failures are destroyed numbers.** "Paid 450" became "Paid $4.50", and
+  "Petrol 250 ruba poten" became "பெற்றோளுக்கு 29 ரூபா போட்டேன்" (petrol heard as
+  parents, 250 heard as 29). The first was caught: the guard asked, because 4.50
+  has paise. The second was written as 29.
+- **That second one exposed a metric defect, now fixed.** The eval counted
+  "unsafe writes" only when a line that needed a question was written anyway. It
+  never compared the written amount against the spoken one, so writing 29 for 250
+  scored zero unsafe writes. The eval now reports both, and exits non-zero on
+  either. The guard's remaining hole is real and named: an amount that is a
+  plausible whole number for the _transcript_ passes, because the guard's only
+  evidence is the transcript. Recovering the spoken 250 needs the audio, not a
+  better prompt.
+
+The second quiet memo is the one that earned its keep. It found a guard hole that
+the first one missed entirely.
 
 ## The finding that mattered: every failure was income
 
@@ -163,14 +187,16 @@ balance. Every run reports number survival separately.
 
 ## The honest caveat, which is still large
 
-The written-text column is engineer-written clean text, and the real-speech
-column is 7 cases from one quiet-room recording. Neither is a validated accuracy
-number.
+The written-text column is engineer-written clean text. The real-speech numbers
+now cover two conditions: 17 quiet-room cases and 10 vehicle cases. Still not a
+validated accuracy number: one memo per condition is one speaker, one device and
+one vehicle.
 
-To make it one: record the four condition batches in
-`voice-recordings/README.md` — quiet, street, vehicle, indoor-tv — ten lines
-each. The vehicle batch is the one that decides viability, because that is where
-people actually record.
+What is still missing, named rather than implied: the `street` and `indoor-tv`
+batches have zero recordings, and 30 of the 40 prompts have no audio. `indoor-tv`
+is worth prioritising over `street`, because competing speech damages a
+recogniser more than steady engine noise does, and this batch already shows the
+recogniser, not the extractor, is what fails outdoors.
 
 ## Adding a case
 

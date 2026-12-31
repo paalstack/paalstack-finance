@@ -56,3 +56,6 @@ supabase/.temp/
 voice-recordings/audio
 voice-recordings/runs
 voice-recordings/segments
+
+# Python bytecode from the ASR tooling in scripts/
+__pycache__/
