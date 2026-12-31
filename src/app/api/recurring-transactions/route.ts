@@ -1,12 +1,16 @@
 import { createRecurringTransactionAction } from '@/lib/actions/recurring-transaction-actions';
 import { authenticateRequest, withUser } from '@/lib/api/auth';
 import { listRecurringTransactions } from '@/lib/api/queries';
+import { enforceRateLimit } from '@/lib/api/rate-limit';
 import { created, failure, fromActionResult, handleRouteError, ok } from '@/lib/api/respond';
 import { ERROR_CODES } from '@/lib/utils/error';
 
 export const GET = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'read');
+  if (limited) return limited;
 
   try {
     return ok(await listRecurringTransactions(auth.user.id));
@@ -18,6 +22,9 @@ export const GET = async (request: Request) => {
 export const POST = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'write');
+  if (limited) return limited;
 
   let body: unknown;
   try {

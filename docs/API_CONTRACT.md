@@ -120,10 +120,40 @@ Source of truth: `ERROR_CODES` / `FinanceError` hierarchy in
 
 ### 1.5 Pagination
 
-Query params: `page` (default `1`, min `1`), `pageSize` (default `20`, max
-`100`). Response uses the paginated envelope (§1.2). Pattern source:
-`transactionFilterSchema` in `src/lib/validations/transaction.ts` —
-generalize the same `page`/`pageSize` params to every list endpoint.
+List endpoints use **cursor (keyset) pagination**. There is no `page` or
+`offset`; offset paging silently skips and duplicates rows when the client is
+writing while it pages, which for this app is the normal case rather than an
+edge case.
+
+**Query params:** `limit` (int, 1–100, default 20), `cursor` (opaque string).
+
+**200 OK**
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [],
+    "nextCursor": "eyJkIjoiMjAyNi0xMi0zMCIsInQiOiJ...",
+    "hasNextPage": true,
+    "limit": 20
+  }
+}
+```
+
+Pass `nextCursor` back as `?cursor=` to get the next page. `nextCursor: null`
+means the end; it is the only signal a client needs, and `hasNextPage` mirrors it
+for UIs that bind to a boolean.
+
+The cursor encodes the sort key of the last row returned
+(`transactionDate`, `createdAt`, `id`), so it is stable under inserts. It is
+base64url JSON and opaque by contract: a client must not parse it or build one by
+hand. A malformed cursor is `422 VALIDATION_ERROR`, never a silent restart at
+page one, because restarting makes the client append rows it already has.
+
+**No `total`.** Counting matching rows costs a second scan on every page and the
+number is not something a client acts on. If a screen genuinely needs a count, it
+is a separate aggregate, not a property of a page.
 
 ### 1.6 Dates & money
 
@@ -140,16 +170,45 @@ generalize the same `page`/`pageSize` params to every list endpoint.
 
 ### 1.7 Family scoping
 
-Resources that support family sharing accept an optional `familyId` in the
-request body (write) or query string (list/read). Omitting it scopes the
-operation to the caller's personal data. When present:
+Resources that support family sharing accept an optional `familyId` in the request
+body (write) or query string (list/read).
 
-- Read: caller must have _any_ active membership in that family.
-- Write: caller must have role ≥ `member` (`canWriteFamilyData`), except
-  family membership management itself which requires role ≥ `admin`
-  (`canManageFamily`).
+- **Write:** the account decides the scope. A `familyId` in the body must match the
+  account's own family, otherwise `403 FORBIDDEN`. The caller needs role ≥
+  `member` (`canWriteFamilyData`).
+- **Read, `?familyId=` present:** the caller must have _any_ active membership in
+  that family, viewers included. Not a member → `403 FORBIDDEN`.
+- **Read, `?familyId=` omitted:** everything the caller can read — personal rows
+  plus every family they belong to. This matches what the web dashboard totals, so
+  a mobile client that omits the param shows the same numbers.
+- Family membership management requires role ≥ `admin` (`canManageFamily`).
 
----
+The filter is **validated, not just applied**. An unchecked `familyId` returns an
+empty list for somebody else's family, which is indistinguishable from a family
+with no data; the client cannot tell a typo from a permission problem, and the
+next fix is usually a second filter somewhere else.
+
+`categories` and `recurring-transactions` are not family-scoped in the schema. They
+accept `familyId` for client uniformity and ignore it.
+
+### 1.8 Rate limiting
+
+Every authenticated route is rate limited per **user id**, not per IP. An IP is
+shared by a whole household behind one NAT and rotates on mobile data, so it both
+over-limits innocent users and lets one actor hide.
+
+| Class | Limit        | Applies to                |
+| ----- | ------------ | ------------------------- |
+| read  | 300 / minute | `GET` on every route      |
+| write | 60 / minute  | `POST`, `PATCH`, `DELETE` |
+
+Over the limit → `429 RATE_LIMITED` with a `Retry-After` header in **seconds**.
+
+These ceilings stop a runaway client loop (a retry storm, a broken offline queue
+replaying on reconnect), not a determined distributed attacker. The limiter is
+in-process, so it resets on redeploy and is not shared across serverless
+instances. Moving it to a shared store is a deployment change, not a code change,
+because every call site goes through one function.
 
 ## 2. Health
 
@@ -364,20 +423,27 @@ Backed by: `src/lib/db/schema/transactions.ts`,
 
 **Query params** (`transactionFilterSchema` + §1.5 pagination):
 
-| Param                     | Type                                | Notes                                  |
-| ------------------------- | ----------------------------------- | -------------------------------------- |
-| `accountId`               | uuid                                | optional                               |
-| `categoryId`              | uuid                                | optional                               |
-| `type`                    | `income`\|`expense`\|`transfer`     | optional                               |
-| `status`                  | `pending`\|`completed`\|`cancelled` | optional                               |
-| `from` / `to`             | date (`YYYY-MM-DD`)                 | inclusive range on `date`              |
-| `minAmount` / `maxAmount` | number                              |                                        |
-| `search`                  | string, ≤100                        | matches `description`/`notes`          |
-| `tags`                    | string[]                            | any-match                              |
-| `familyId`                | uuid                                | §1.7                                   |
-| `page` / `pageSize`       | int                                 | default `1`/`20`, max `pageSize` `100` |
+| Param                     | Type                                | Notes                               |
+| ------------------------- | ----------------------------------- | ----------------------------------- |
+| `accountId`               | uuid                                | optional                            |
+| `categoryId`              | uuid                                | optional                            |
+| `type`                    | `income`\|`expense`\|`transfer`     | optional                            |
+| `status`                  | `pending`\|`completed`\|`cancelled` | optional                            |
+| `from` / `to`             | date (`YYYY-MM-DD`)                 | inclusive range on `date`           |
+| `minAmount` / `maxAmount` | number                              |                                     |
+| `search`                  | string, ≤100                        | matches `description`/`notes`       |
+| `tags`                    | string[]                            | any-match                           |
+| `familyId`                | uuid                                | validated, see §1.7                 |
+| `limit`                   | int, 1–100                          | default `20`                        |
+| `cursor`                  | opaque string                       | `nextCursor` from the previous page |
 
-**200 OK** → paginated `Transaction[]`, sorted by `date desc, createdAt desc`.
+**200 OK** → one page of `Transaction`, sorted `date desc, createdAt desc, id desc`,
+with `nextCursor` / `hasNextPage` per §1.5. The sort is total (the `id` tiebreaker
+is what makes the cursor unambiguous when two rows share a date and timestamp).
+
+`tags` is accepted by the schema and **not yet applied** by the query — it is
+filtered in memory nowhere, so a caller relying on it gets unfiltered rows. Do not
+treat it as working until it is implemented.
 
 ### 5.3 `POST /api/transactions`
 

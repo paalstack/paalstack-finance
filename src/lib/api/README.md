@@ -100,13 +100,69 @@ deleted through the admin API):
 | Negative amount                        | 422 `VALIDATION_ERROR`                     |
 | Server log during the run              | 0 errors                                   |
 
-## Not built yet
+## Pagination, family filter, rate limiting
 
-- No rate limiting on the write routes. The AI chat route has its own; these do
-  not, and a bearer token is a cheap thing to brute force if it leaks.
-- No `familyId` query filter on the list routes, though the contract specifies
-  one. Reads are already family-wide by scope, so the filter is a narrowing
-  convenience rather than a security boundary.
-- No pagination cursor; `page`/`pageSize` only, and `total` is computed by
-  counting matching ids rather than a `COUNT(*)`, which is fine at personal
-  scale and will not be at a few hundred thousand rows.
+**Keyset pagination, not offset.** `?cursor=` carries the sort key of the last row
+returned, and the query seeks on it. Offset paging has a correctness bug that fires
+exactly when this app is used as intended: the user logs an expense while scrolling
+their history, every later page shifts by one, and they see a row twice and miss
+another. Nothing errors, the data is just quietly wrong.
+
+The sort is `(transactionDate, createdAt, id)`. The `id` tiebreaker is not
+decoration: without it two rows sharing a date and a timestamp make the cursor
+ambiguous and one is skipped. The predicate is a Postgres row comparison
+`(a, b, c) < (x, y, z)` rather than three nested ORs, because that is the shape
+that uses the index.
+
+`total` is gone. Counting matching rows ran the query a second time and read every
+matching row; `nextCursor` is the only thing a client acts on.
+
+**`?familyId=` is validated, not just applied.** An unchecked filter returns an
+empty list for somebody else's family, which looks exactly like a family with no
+data. `assertReadableFamily` throws 403 first, so the client can say "you are no
+longer a member" instead of rendering an empty screen.
+
+Omitting the param means _everything readable_ (personal + every family), not
+"personal only". The contract said personal-only; that would have made the mobile
+total differ from the web dashboard for the same user, so the contract was
+corrected to match the code.
+
+**Rate limits are keyed by user id, not IP.** An IP is shared by a household behind
+one NAT and rotates on mobile data, so it both over-limits innocent users and lets
+one actor hide. 300 reads/min, 60 writes/min, `429` with `Retry-After` in seconds.
+
+These numbers stop a runaway loop, not a distributed attacker. The limiter is
+in-process: it resets on redeploy and is not shared across serverless instances.
+Moving it to Redis is a deployment change rather than a code change because every
+call site goes through `enforceRateLimit`.
+
+## Verified
+
+`scripts/verify-rest-scope.ts` against the real database:
+
+| Check                                                         | Result                    |
+| ------------------------------------------------------------- | ------------------------- |
+| Rows returned that are neither owned nor in a readable family | 0 for every user          |
+| Cross-user fetch by id                                        | not found                 |
+| Cursor round-trip                                             | matches the last row's id |
+| Page 2 repeats a row from page 1                              | 0 duplicates              |
+| Pages disjoint and ordered newest-first across the boundary   | yes                       |
+| `?familyId=` returns only that family's rows                  | yes                       |
+| Non-member asking for that family                             | 0 rows                    |
+
+End to end with a real access token: `201` create, balance `750.00`; the same
+`Idempotency-Key` again leaves balance `750.00` and one row; `PATCH` to 400 moves it
+to `600.00`; `DELETE` returns `{id, deleted: true}` and restores `1000.00`; a write
+to a family the caller is not in is `403`; a foreign row by id is `404`; a negative
+amount is `422`; server log clean.
+
+## Still not built
+
+- `tags` is in `transactionFilterSchema` and **not applied** by the list query. A
+  caller relying on it gets unfiltered rows. Named here and in the contract rather
+  than silently accepted.
+- No rate limit on the pre-auth surface beyond what already exists on login and
+  signup, so token guessing is bounded by Supabase's own auth limits, not ours.
+- No request-size cap. A huge JSON body is parsed before any handler sees it.
+- Dashboard/report aggregate endpoints (§10) and notifications (§12) are still
+  routes that do not exist.

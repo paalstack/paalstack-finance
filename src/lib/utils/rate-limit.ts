@@ -72,3 +72,19 @@ export const formatRetryAfter = (retryAfterMs: number): string => {
   if (seconds < 60) return `${seconds}s`;
   return `${Math.ceil(seconds / 60)}m`;
 };
+
+/**
+ * Clears every bucket.
+ *
+ * Exists for tests, which need a known-empty limiter between cases: a shared
+ * module-level `Map` means one test's flood would otherwise refuse the next
+ * test's first request, and the failure would point at the wrong thing.
+ *
+ * Not called from application code. If it ever were, it would silently disable the
+ * brute-force protection on the auth flows, which is why the only call sites are
+ * test files.
+ */
+export const resetRateLimits = (): void => {
+  buckets.clear();
+  lastCleanup = Date.now();
+};

@@ -1,6 +1,7 @@
 import { deleteBudgetAction, updateBudgetAction } from '@/lib/actions/budget-actions';
 import { authenticateRequest, withUser } from '@/lib/api/auth';
 import { findBudget } from '@/lib/api/queries';
+import { enforceRateLimit } from '@/lib/api/rate-limit';
 import { deleted, failure, fromActionResult, handleRouteError, ok } from '@/lib/api/respond';
 import { ERROR_CODES } from '@/lib/utils/error';
 
@@ -9,6 +10,9 @@ type Context = { params: Promise<{ id: string }> };
 export const GET = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'read');
+  if (limited) return limited;
 
   const { id } = await context.params;
 
@@ -24,6 +28,9 @@ export const GET = async (request: Request, context: Context) => {
 export const PATCH = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'write');
+  if (limited) return limited;
 
   const { id } = await context.params;
 
@@ -46,6 +53,9 @@ export const PATCH = async (request: Request, context: Context) => {
 export const DELETE = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'write');
+  if (limited) return limited;
 
   const { id } = await context.params;
 

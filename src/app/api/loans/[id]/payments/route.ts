@@ -1,5 +1,6 @@
 import { createLoanPaymentAction } from '@/lib/actions/loan-actions';
 import { authenticateRequest, withUser } from '@/lib/api/auth';
+import { enforceRateLimit } from '@/lib/api/rate-limit';
 import { failure, fromActionResult, handleRouteError, created } from '@/lib/api/respond';
 import { ERROR_CODES } from '@/lib/utils/error';
 
@@ -15,6 +16,9 @@ type Context = { params: Promise<{ id: string }> };
 export const POST = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
+
+  const limited = enforceRateLimit(auth.user.id, 'write');
+  if (limited) return limited;
 
   const { id } = await context.params;
 

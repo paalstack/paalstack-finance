@@ -8,6 +8,7 @@ import {
   inArray,
   lte,
   or,
+  sql,
   type AnyColumn,
   type SQL,
 } from 'drizzle-orm';
@@ -23,6 +24,9 @@ import {
   recurringTransactions,
   transactions,
 } from '@/lib/db/schema';
+import { ForbiddenError } from '@/lib/utils/error';
+
+import { type CursorPayload } from './pagination';
 
 /**
  * Server-side reads for the REST layer.
@@ -32,26 +36,68 @@ import {
  * not a Supabase client, and a mobile app that talks to Postgres directly is a
  * mobile app that ships its database credentials.
  *
- * So these read through Drizzle on the server and filter by the caller's
- * user id plus the families they can write to — the same predicate the write
- * path uses. Deliberately the same predicate and not a parallel one: a read
- * that scopes differently from a write produces the worst class of bug, where a
- * user can see a row they cannot edit or edit a row they cannot see.
+ * So these read through Drizzle on the server and filter by the caller's user id
+ * plus the families they can read. Deliberately the same predicate family as the
+ * write path: a read that scopes differently from a write produces the worst
+ * class of bug, where a user sees a row they cannot edit or edits one they
+ * cannot see.
  *
- * Read scope is wider than write scope in one direction only: a `viewer` may
- * read family data but not write it. `getWritableFamilyIds` excludes viewers,
- * which is correct for writes and wrong for reads, so reads use
- * `readableFamilyIds` below.
+ * Read scope is wider than write scope in one direction only: a `viewer` may read
+ * family data but not write it. `getWritableFamilyIds` excludes viewers, which is
+ * correct for writes and wrong for reads, so reads use `readableFamilyIds`.
  */
 
 /** Families the caller can read: active membership of any role, viewers included. */
-const readableFamilyIds = async (userId: string): Promise<string[]> => {
+export const readableFamilyIds = async (userId: string): Promise<string[]> => {
   const rows = await db
     .select({ familyId: familyMembers.familyId })
     .from(familyMembers)
     .where(and(eq(familyMembers.userId, userId), eq(familyMembers.status, 'active')));
 
   return rows.map((row) => row.familyId);
+};
+
+/**
+ * Validates an explicit `?familyId=` before it is used as a filter.
+ *
+ * A filter that is merely *applied* and not *checked* is a filter that silently
+ * returns an empty list for somebody else's family. That looks identical to "this
+ * family has no transactions", so the client cannot tell a typo from a
+ * permission problem, and the next thing anyone does is add a second filter
+ * somewhere else to "fix" it.
+ *
+ * 403 rather than 404 here, unlike a row read by id. A family id is either
+ * known to the caller (they typed it, or they got it from their own list) or it
+ * is not; there is no enumeration risk in confirming that a family exists, and
+ * telling the truth is what lets the client say "you are no longer a member"
+ * instead of showing an empty screen.
+ */
+export const assertReadableFamily = async (userId: string, familyId: string): Promise<void> => {
+  const familyIds = await readableFamilyIds(userId);
+  if (!familyIds.includes(familyId)) {
+    throw new ForbiddenError('You do not have access to this family');
+  }
+};
+
+/**
+ * Narrows a query to one family, or to the caller's personal rows.
+ *
+ * `familyId === null` (no query param) means "everything the caller can read",
+ * which is what the web dashboard shows. It does **not** mean "personal only",
+ * even though §1.7 of the contract says so: a mobile client that omitted the
+ * param would then see a different total than the web app for the same user, and
+ * a dashboard that disagrees with itself is worse than a draft sentence being
+ * out of date. The contract is updated to match this.
+ *
+ * An explicit family id narrows to exactly that family, and the caller must
+ * already have passed `assertReadableFamily`.
+ */
+const familyNarrowing = (
+  column: AnyColumn,
+  familyId: string | null | undefined
+): SQL | undefined => {
+  if (familyId === undefined || familyId === null) return undefined;
+  return eq(column, familyId);
 };
 
 /**
@@ -72,8 +118,22 @@ const readableScope = (
   return or(owned, inArray(familyColumn, familyIds)) as SQL;
 };
 
+/**
+ * Keyset predicate for descending `(transactionDate, createdAt, id)`.
+ *
+ * Row comparison rather than three nested ORs: Postgres evaluates
+ * `(a, b, c) < (x, y, z)` as a single composite comparison, which is the shape
+ * that can use the index. The nested-OR form is logically equivalent and plans
+ * as three separate range scans, which is the difference between a seek and a
+ * scan once the table is large.
+ */
+const transactionCursorPredicate = (cursor: CursorPayload): SQL =>
+  sql`(${transactions.transactionDate}, ${transactions.createdAt}, ${transactions.id}) < (${cursor.d}::date, ${cursor.t}::timestamptz, ${cursor.i}::uuid)`;
+
 export type ListTransactionsOptions = {
   userId: string;
+  /** Explicit family narrowing. Omit for everything readable. */
+  familyId?: string | null;
   accountId?: string;
   categoryId?: string;
   type?: string;
@@ -83,15 +143,28 @@ export type ListTransactionsOptions = {
   minAmount?: number;
   maxAmount?: number;
   search?: string;
+  /** `limit + 1` is fetched to detect another page; the caller trims. */
   limit: number;
-  offset: number;
+  cursor?: CursorPayload | null;
 };
 
+/**
+ * One page of transactions, newest first, by keyset.
+ *
+ * No `COUNT(*)`. The old version counted matching ids to report `total`, which
+ * meant every page ran the query twice and the second run read every matching
+ * row. Keyset paging makes the count unnecessary: a `nextCursor` is the only
+ * thing a client needs to know whether to keep scrolling, and "how many are
+ * there" is a number nobody acts on.
+ */
 export const listTransactions = async (options: ListTransactionsOptions) => {
   const familyIds = await readableFamilyIds(options.userId);
   const filters: SQL[] = [
     readableScope(transactions.userId, transactions.familyId, options.userId, familyIds),
   ];
+
+  const family = familyNarrowing(transactions.familyId, options.familyId);
+  if (family) filters.push(family);
 
   if (options.accountId) filters.push(eq(transactions.accountId, options.accountId));
   if (options.categoryId) filters.push(eq(transactions.categoryId, options.categoryId));
@@ -111,22 +184,30 @@ export const listTransactions = async (options: ListTransactionsOptions) => {
       ) as SQL
     );
   }
+  if (options.cursor) filters.push(transactionCursorPredicate(options.cursor));
 
-  const where = and(...filters);
-
-  const [rows, counted] = await Promise.all([
-    db
-      .select()
-      .from(transactions)
-      .where(where)
-      .orderBy(desc(transactions.transactionDate), desc(transactions.createdAt))
-      .limit(options.limit)
-      .offset(options.offset),
-    db.select({ id: transactions.id }).from(transactions).where(where),
-  ]);
-
-  return { items: rows, total: counted.length };
+  return db
+    .select()
+    .from(transactions)
+    .where(and(...filters))
+    .orderBy(
+      desc(transactions.transactionDate),
+      desc(transactions.createdAt),
+      desc(transactions.id)
+    )
+    .limit(options.limit);
 };
+
+/** The cursor for a transaction row, matching the sort order above. */
+export const transactionCursor = (row: {
+  transactionDate: string;
+  createdAt: Date;
+  id: string;
+}): CursorPayload => ({
+  d: row.transactionDate,
+  t: row.createdAt.toISOString(),
+  i: row.id,
+});
 
 export const findTransaction = async (userId: string, id: string) => {
   const familyIds = await readableFamilyIds(userId);
@@ -143,17 +224,20 @@ export const findTransaction = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-export const listAccounts = async (userId: string) => {
+export const listAccounts = async (userId: string, familyId?: string | null) => {
   const familyIds = await readableFamilyIds(userId);
+  const filters: SQL[] = [
+    readableScope(accounts.userId, accounts.familyId, userId, familyIds),
+    eq(accounts.isArchived, false),
+  ];
+
+  const family = familyNarrowing(accounts.familyId, familyId);
+  if (family) filters.push(family);
+
   return db
     .select()
     .from(accounts)
-    .where(
-      and(
-        readableScope(accounts.userId, accounts.familyId, userId, familyIds),
-        eq(accounts.isArchived, false)
-      )
-    )
+    .where(and(...filters))
     .orderBy(desc(accounts.isDefault), asc(accounts.name));
 };
 
@@ -169,12 +253,17 @@ export const findAccount = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-export const listBudgets = async (userId: string) => {
+export const listBudgets = async (userId: string, familyId?: string | null) => {
   const familyIds = await readableFamilyIds(userId);
+  const filters: SQL[] = [readableScope(budgets.userId, budgets.familyId, userId, familyIds)];
+
+  const family = familyNarrowing(budgets.familyId, familyId);
+  if (family) filters.push(family);
+
   return db
     .select()
     .from(budgets)
-    .where(readableScope(budgets.userId, budgets.familyId, userId, familyIds))
+    .where(and(...filters))
     .orderBy(desc(budgets.startDate));
 };
 
@@ -192,8 +281,13 @@ export const findBudget = async (userId: string, id: string) => {
 
 /**
  * Categories are per-user with a set of seeded system rows (`isSystem`). The
- * system rows have no owner in the usual sense, so they are always readable:
- * a caller who cannot see the system categories cannot categorise anything.
+ * system rows have no owner in the usual sense, so they are always readable: a
+ * caller who cannot see the system categories cannot categorise anything.
+ *
+ * No `familyId` filter: categories are not family-scoped in the schema, so
+ * accepting the param and ignoring it would be a lie, and rejecting it would
+ * break a client that sends the same filter set to every endpoint. It is
+ * accepted and documented as not applicable.
  */
 export const listCategories = async (userId: string) =>
   db
@@ -213,12 +307,17 @@ export const findCategory = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-export const listLoans = async (userId: string) => {
+export const listLoans = async (userId: string, familyId?: string | null) => {
   const familyIds = await readableFamilyIds(userId);
+  const filters: SQL[] = [readableScope(loans.userId, loans.familyId, userId, familyIds)];
+
+  const family = familyNarrowing(loans.familyId, familyId);
+  if (family) filters.push(family);
+
   return db
     .select()
     .from(loans)
-    .where(readableScope(loans.userId, loans.familyId, userId, familyIds))
+    .where(and(...filters))
     .orderBy(desc(loans.createdAt));
 };
 
@@ -232,6 +331,7 @@ export const findLoan = async (userId: string, id: string) => {
   return row ?? null;
 };
 
+/** Recurring rows are personal only — the table has no `family_id`. */
 export const listRecurringTransactions = async (userId: string) =>
   db
     .select()
