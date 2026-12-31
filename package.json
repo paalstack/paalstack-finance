@@ -1,7 +1,7 @@
 {
   "name": "paalstack-finance",
   "version": "0.1.0",
-  "description": "PaalStack Finance \u2014 personal expense tracking, income management, budgets, and AI insights built on Next.js 16, React 19, Supabase, and Drizzle ORM.",
+  "description": "PaalStack Finance — personal expense tracking, income management, budgets, and AI insights built on Next.js 16, React 19, Supabase, and Drizzle ORM.",
   "type": "module",
   "private": true,
   "scripts": {
@@ -72,6 +72,8 @@
     "@commitlint/config-conventional": "^19.6.1",
     "@commitlint/cz-commitlint": "^17.6.7",
     "@eslint/js": "^9.18.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@next/bundle-analyzer": "^16.2.10",
     "@playwright/test": "^1.52.0",
     "@tailwindcss/postcss": "^4.2.2",
