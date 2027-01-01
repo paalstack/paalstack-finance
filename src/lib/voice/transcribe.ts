@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { transcribe } from 'ai';
 
 import { env } from '@/lib/env';
-import { ExternalServiceError, RateLimitedError } from '@/lib/utils/error';
+import { ExternalServiceError, type FinanceError, RateLimitedError } from '@/lib/utils/error';
 
 /**
  * Speech to text, for the voice capture path.
@@ -99,6 +99,35 @@ export const isTranscriptionEnabled = (): boolean =>
 
 const TRANSCRIBE_MODEL = env.TRANSCRIBE_MODEL;
 
+/**
+ * Maps a provider failure onto the error the rest of the app understands.
+ *
+ * A rate limit is not retryable here, and treating it as a failed transcription
+ * is wrong twice over: it burns two more requests against a quota that is
+ * already spent, and it reports a provider limit as though the audio were
+ * unintelligible. Those call for different actions from the user, so they get
+ * different status codes: 429 and 502.
+ *
+ * The status is read from `statusCode`, the structured field on the SDK's
+ * `APICallError`, and never from the message text. Prose is not an API; a match
+ * on "rate limit" is how this quietly stops working the day the wording changes.
+ *
+ * Exported so the mapping can be asserted without a network call.
+ */
+export const toTranscriptionError = (error: unknown): FinanceError => {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+
+  if (status === 429) {
+    return new RateLimitedError(
+      'The speech recogniser is rate limited right now. Try again shortly.',
+      { provider: 'transcription', status }
+    );
+  }
+
+  const message = error instanceof Error ? error.message : 'The transcription request failed.';
+  return new ExternalServiceError('Transcription', message);
+};
+
 /** One provider call. `language` is passed only when deliberately overriding detection. */
 const callOnce = async ({
   audio,
@@ -146,26 +175,7 @@ const callOnce = async ({
 
     return result.text.trim();
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'The transcription request failed.';
-
-    /**
-     * A rate limit is not retryable here, and treating it as a failed
-     * transcription is wrong twice over: it burns three more requests against a
-     * quota that is already spent, and it reports a provider limit as though the
-     * audio were unintelligible.
-     *
-     * The AI SDK surfaces the provider's 429 as an `APICallError` whose message
-     * carries the status and the body. Matching on that is ugly but it is the
-     * only signal that crosses the SDK boundary intact.
-     */
-    if (/rate limit|429|rate_limit_exceeded/i.test(message)) {
-      throw new RateLimitedError(
-        'The speech recogniser is rate limited right now. Try again shortly.',
-        { provider: 'transcription' }
-      );
-    }
-
-    throw new ExternalServiceError('Transcription', message);
+    throw toTranscriptionError(error);
   }
 };
 

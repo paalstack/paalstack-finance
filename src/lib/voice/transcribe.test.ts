@@ -61,6 +61,46 @@ describe('classifyTranscript', () => {
  * the 429 status, and the route maps it through the shared error handler, so the
  * client sees `RATE_LIMITED` rather than `EXTERNAL_SERVICE_ERROR`.
  */
+describe('toTranscriptionError', () => {
+  /**
+   * The mapping is a pure function so it can be asserted without a network call.
+   * An earlier version matched on the message text; it was replaced because the
+   * SDK puts the status in a structured field and prose is not an API.
+   */
+  it('turns a 429 into RateLimitedError', async () => {
+    const { toTranscriptionError } = await import('./transcribe');
+    const { RateLimitedError } = await import('@/lib/utils/error');
+
+    const mapped = toTranscriptionError(
+      Object.assign(new Error('Rate limit reached'), {
+        statusCode: 429,
+      })
+    );
+
+    expect(mapped).toBeInstanceOf(RateLimitedError);
+    expect(mapped.statusCode).toBe(429);
+  });
+
+  it('does not treat a message that merely mentions rate limit as a 429', async () => {
+    const { toTranscriptionError } = await import('./transcribe');
+    const { RateLimitedError } = await import('@/lib/utils/error');
+
+    const mapped = toTranscriptionError(new Error('rate limit reached for something else'));
+
+    expect(mapped).not.toBeInstanceOf(RateLimitedError);
+    expect(mapped.statusCode).toBe(502);
+  });
+
+  it('turns anything else into a 502', async () => {
+    const { toTranscriptionError } = await import('./transcribe');
+
+    const mapped = toTranscriptionError(new Error('socket hang up'));
+
+    expect(mapped.statusCode).toBe(502);
+    expect(mapped.message).toContain('socket hang up');
+  });
+});
+
 describe('rate limits are distinguishable from failures', () => {
   it('RateLimitedError maps to a 429', async () => {
     const { RateLimitedError } = await import('@/lib/utils/error');
