@@ -47,3 +47,33 @@ describe('classifyTranscript', () => {
     expect(classifyTranscript('   \n ')).toBe('empty');
   });
 });
+
+/**
+ * A rate limit must not be retried.
+ *
+ * The probe against Groq's free tier spent 100 requests in a day, and the first
+ * version of this file answered each 429 with two more calls, which spent the
+ * quota faster and reported the provider's limit as though the audio had been
+ * unintelligible. The distinction matters to the user: "wait a minute" and "I
+ * did not catch that" call for different actions.
+ *
+ * This asserts the shape rather than the network: a `RateLimitedError` carries
+ * the 429 status, and the route maps it through the shared error handler, so the
+ * client sees `RATE_LIMITED` rather than `EXTERNAL_SERVICE_ERROR`.
+ */
+describe('rate limits are distinguishable from failures', () => {
+  it('RateLimitedError maps to a 429', async () => {
+    const { RateLimitedError } = await import('@/lib/utils/error');
+
+    const error = new RateLimitedError('The speech recogniser is rate limited right now.');
+    expect(error.statusCode).toBe(429);
+    expect(error.code).toBe('RATE_LIMITED');
+  });
+
+  it('ExternalServiceError maps to a 502, so the two cannot be confused', async () => {
+    const { ExternalServiceError } = await import('@/lib/utils/error');
+
+    const error = new ExternalServiceError('Transcription', 'the request failed');
+    expect(error.statusCode).toBe(502);
+  });
+});

@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { transcribe } from 'ai';
 
 import { env } from '@/lib/env';
-import { ExternalServiceError } from '@/lib/utils/error';
+import { ExternalServiceError, RateLimitedError } from '@/lib/utils/error';
 
 /**
  * Speech to text, for the voice capture path.
@@ -146,10 +146,26 @@ const callOnce = async ({
 
     return result.text.trim();
   } catch (error) {
-    throw new ExternalServiceError(
-      'Transcription',
-      error instanceof Error ? error.message : 'The transcription request failed.'
-    );
+    const message = error instanceof Error ? error.message : 'The transcription request failed.';
+
+    /**
+     * A rate limit is not retryable here, and treating it as a failed
+     * transcription is wrong twice over: it burns three more requests against a
+     * quota that is already spent, and it reports a provider limit as though the
+     * audio were unintelligible.
+     *
+     * The AI SDK surfaces the provider's 429 as an `APICallError` whose message
+     * carries the status and the body. Matching on that is ugly but it is the
+     * only signal that crosses the SDK boundary intact.
+     */
+    if (/rate limit|429|rate_limit_exceeded/i.test(message)) {
+      throw new RateLimitedError(
+        'The speech recogniser is rate limited right now. Try again shortly.',
+        { provider: 'transcription' }
+      );
+    }
+
+    throw new ExternalServiceError('Transcription', message);
   }
 };
 
@@ -207,6 +223,8 @@ export const transcribeAudio = async ({
 
   for (const hint of ['ta', 'en']) {
     attempts += 1;
+    // A `RateLimitedError` propagates out of `callOnce` on purpose: retrying a
+    // spent quota cannot succeed and would spend the next day's budget on it.
     const retried = await callOnce({ audio, language: hint });
 
     if (classifyTranscript(retried) === 'usable') {
