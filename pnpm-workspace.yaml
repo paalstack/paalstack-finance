@@ -4,3 +4,10 @@ allowBuilds:
   esbuild: true
   sharp: true
   unrs-resolver: true
+
+# pnpm 11 reads overrides from here, not from `pnpm.overrides` in package.json.
+# `shell-quote` reaches us only through drizzle's Gel client, which we never use
+# for a live connection, but it is a critical command-injection advisory and the
+# patch is a one-line version bump, so it is pinned rather than argued about.
+overrides:
+  shell-quote: ^1.12.1
