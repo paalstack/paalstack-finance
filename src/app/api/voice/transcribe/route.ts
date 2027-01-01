@@ -62,7 +62,7 @@ export const POST = async (request: Request) => {
   }
 
   try {
-    const transcript = await transcribeAudio({
+    const result = await transcribeAudio({
       audio,
       language: env.TRANSCRIBE_LANGUAGE,
     });
@@ -74,13 +74,33 @@ export const POST = async (request: Request) => {
      * the UI say "I did not catch that" and ask for a repeat. Filling the gap
      * with a plausible sentence is how a wrong amount reaches the ledger, and it
      * is the failure the eval recordings exist to catch.
+     *
+     * `degraded` is the second case worth naming: every attempt came back in a
+     * script this product does not serve, so the text is a misdetection rather
+     * than the speaker's words. It is returned with the flag set so the UI can
+     * ask for a repeat instead of parsing Kannada for a rupee amount.
      */
-    if (!transcript) {
-      return ok({ transcript: '', parsed: null });
+    if (!result.transcript || result.degraded) {
+      return ok({
+        transcript: result.degraded ? '' : result.transcript,
+        parsed: null,
+        degraded: result.degraded,
+        attempts: result.attempts,
+      });
     }
 
-    const parsed = await parseUtterance({ userId: auth.user.id, utterance: transcript });
-    return ok({ transcript, parsed });
+    const parsed = await parseUtterance({
+      userId: auth.user.id,
+      utterance: result.transcript,
+    });
+
+    return ok({
+      transcript: result.transcript,
+      parsed,
+      detectedLanguage: result.language,
+      attempts: result.attempts,
+      degraded: false,
+    });
   } catch (error) {
     logger.error('Voice transcription failed', {
       userId: auth.user.id,

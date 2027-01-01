@@ -111,6 +111,55 @@ recogniser is the binding constraint rather than the extractor:
   evidence is the transcript. Recovering the spoken 250 needs the audio, not a
   better prompt.
 
+## The transcription provider, and two defects it exposed
+
+Voice capture is wired to `/voice` through `/api/voice/transcribe` and
+`/api/voice/commit`. The recogniser is separate from the chat provider because
+OpenRouter and NVIDIA NIM serve no `/audio/transcriptions` endpoint.
+
+Measured on 30 committed recordings against Groq's `whisper-large-v3`:
+
+| Attempt                             | Wrong script | Amount intact                  |
+| ----------------------------------- | ------------ | ------------------------------ |
+| auto-detect, with an English prompt | 7/23         | 21/30                          |
+| auto-detect, no prompt              | 0/30         | not re-scored, quota exhausted |
+
+**Defect 1: auto-detect guesses the wrong Indian language.** Tamil clips were
+returned as Kannada or Telugu, English clips as Telugu, in that script:
+
+```
+"எண்ணூறு ரூபாய் மின்சார பில் கட்டினேன்"   ->  ಎನ್ನೂರು ರೂಬಾಯ್ ಮಿಂಸಾರಬಿಲ್ ಕಟಿನೆನ್
+"I paid 250 rupees to the auto driver" ->  పిక్టి రూపిస్ కాస్ టూదా ఆటో డ్రివర్
+```
+
+The fix is in `transcribe.ts`: the text is classified by script, and an
+out-of-scope script or an empty result is retried with `language: 'ta'`, then
+`'en'`. The extra call only happens on cases that already failed.
+
+The SDK's own `language` field is not used for this decision. `@ai-sdk/openai`
+maps the provider's language name through a fixed table that has `tamil` and
+`kannada` but not `telugu`, so a Telugu detection arrives as `undefined` and is
+indistinguishable from "not detected".
+
+**Defect 2: an English prompt makes Whisper translate instead of transcribe.**
+A prompt naming the domain and the rupee vocabulary was in the first version. It
+caused the model to return Tamil lines in English:
+
+```
+prompt present:  "I have paid Rs. 800 in the minicab."
+prompt removed:  "800 ரூபாய் மின்சாரபில் கட்டினேன்"
+```
+
+That breaks the guard's central check, which is whether the extracted amount
+appears in the speaker's own words. A translation rewrites those words, so the
+guard would be verifying a sentence nobody said. The prompt was removed, not
+tuned.
+
+**Not verified**: the amount-intact number after removing the prompt. Groq's free
+tier caps `whisper-large-v3` at 100 requests per day and the probe exhausted it.
+`pnpm voice:verify-asr` re-runs the same 30 files and prints per-file amounts,
+attempts and the retry count.
+
 ## The street batch, and the hole it found
 
 Ten files, one line each, recorded on the street. 90% usable, amount intact 9/10,
