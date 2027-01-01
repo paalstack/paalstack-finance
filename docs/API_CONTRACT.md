@@ -1,4 +1,4 @@
-# PaalStack Finance — API Contract
+# Paalstack Finance — API Contract
 
 |               |                                                           |
 | ------------- | --------------------------------------------------------- |
@@ -441,9 +441,9 @@ Backed by: `src/lib/db/schema/transactions.ts`,
 with `nextCursor` / `hasNextPage` per §1.5. The sort is total (the `id` tiebreaker
 is what makes the cursor unambiguous when two rows share a date and timestamp).
 
-`tags` is accepted by the schema and **not yet applied** by the query — it is
-filtered in memory nowhere, so a caller relying on it gets unfiltered rows. Do not
-treat it as working until it is implemented.
+`tags` matches any of the requested tags (array overlap), the same semantics the
+web client's `.overlaps()` call uses. A request that sends a tag no row carries
+returns an empty page, not an unfiltered one.
 
 ### 5.3 `POST /api/transactions`
 
@@ -1170,11 +1170,12 @@ code exists.
 | Billing webhook         | `/api/webhooks/billing`              | Stripe signature       | n/a                  | ✅ Live                            |
 | MCP server              | `/api/mcp`                           | `pfm_` token           | ✅ (per tool)        | ✅ Live (see §15)                  |
 | MCP tokens              | `/api/mcp-tokens`                    | session                | n/a                  | ✅ Live (see §15.5)                |
+| Voice transcribe        | `/api/voice/transcribe`              | session                | n/a                  | ✅ Live (see §16)                  |
+| Voice commit            | `/api/voice/commit`                  | session                | n/a                  | ✅ Live (see §16)                  |
 
 Known gaps in the REST surface, tracked rather than implied: cursor pagination
-exists on `transactions` and `notifications` only, `tags` is accepted by the filter
-schema but not applied, there is no request size cap, `DELETE /api/families/:id`
-and `GET /api/ai/insights` are not built.
+exists on `transactions` and `notifications` only, there is no request size cap,
+`DELETE /api/families/:id` and `GET /api/ai/insights` are not built.
 
 ## 15. MCP Server
 
@@ -1326,3 +1327,115 @@ Stated here rather than left to be discovered:
   delete is the one operation with no recovery.
 - **The rate limiter is in-process.** Effective ceiling is `60 × instances` for
   writes and `300 × instances` for reads.
+
+## 16. Voice Capture
+
+Two endpoints, split so the user sees what will be written before it is written.
+`/transcribe` reads, `/commit` writes, and the guard runs on both.
+
+Both require a session or bearer token. Neither is family-scoped: a transaction
+lands in the family its account belongs to, resolved server-side from the
+account, not from the request.
+
+### 16.1 `POST /api/voice/transcribe`
+
+**Body**: the raw audio bytes. Not multipart, not base64. A browser
+`MediaRecorder` produces a `Blob` directly, and wrapping it in `FormData` only to
+unpack the same bytes on the server is a round trip that buys nothing. The
+container is sniffed from the bytes (webm, mp4, ogg, wav), so a wrong
+`Content-Type` cannot mislead the provider.
+
+**Limit**: 10 MB, rejected before the provider call with a 413.
+
+**200 OK**
+
+```json
+{
+  "success": true,
+  "data": {
+    "transcript": "petrol ku 250 ruba kuduthen",
+    "parsed": {
+      "utterance": "petrol ku 250 ruba kuduthen",
+      "extraction": { "...": "a VoiceExtraction" },
+      "destination": {
+        "accountId": "…",
+        "accountName": "HDFC Savings",
+        "accountCurrency": "INR",
+        "categoryId": "…",
+        "categoryName": "Transport"
+      },
+      "decision": { "action": "write", "warnings": [] }
+    }
+  }
+}
+```
+
+`transcript` is `""` and `parsed` is `null` when the recording was unintelligible.
+That is a result, not an error: the UI says it did not catch the sentence and asks
+for a repeat. A plausible guess in that slot is how a wrong amount reaches the
+ledger.
+
+`decision.action` is one of:
+
+| Action   | Meaning                                                             |
+| -------- | ------------------------------------------------------------------- |
+| `write`  | Every critical field is supported by the utterance.                 |
+| `ask`    | One specific thing is missing or unsupported; `question` says what. |
+| `reject` | The utterance was not a transaction. Nothing may be written.        |
+
+`destination` is `null` unless the action is `write`.
+
+**503** when transcription is not configured (`TRANSCRIBE_BASE_URL`,
+`TRANSCRIBE_API_KEY` unset). The message names both variables.
+
+### 16.2 `POST /api/voice/commit`
+
+**Body**
+
+| Field            | Type              | Notes                                             |
+| ---------------- | ----------------- | ------------------------------------------------- |
+| `utterance`      | string, 1-2000    | The transcript the user saw.                      |
+| `extraction`     | `VoiceExtraction` | Validated on arrival; it travelled over the wire. |
+| `accountId`      | uuid              | Required. The account the read-back named.        |
+| `idempotencyKey` | string            | Required. A retry returns the original row.       |
+
+**201 Created**
+
+```json
+{
+  "success": true,
+  "data": {
+    "transaction": { "...": "the Transaction row" },
+    "warnings": [],
+    "confirmation": "Spent 250 INR for Petrol, dated 2026-12-31."
+  }
+}
+```
+
+**The guard runs again here, and this is the run that enforces the rule.**
+`/transcribe` ran it to decide what to display, but nothing forces a client to
+honour that decision. `confirmUtterance` re-derives write/ask/reject from the
+utterance and the extraction, so a tampered or stale extraction cannot reach the
+ledger. It is deterministic and makes no model call, so the second check costs
+nothing.
+
+**422** with `details.needsClarification: true` when the guard returns `ask`, and
+with the guard's message when it returns `reject`. Also 422 for a `transfer`
+(voice does not attempt it: the destination account is not reliably spoken), a
+null direction, or a date in the future.
+
+### 16.3 Why the split
+
+A single endpoint that transcribes and writes cannot ask "did you mean ₹1,500 or
+₹150?" without having already written one of them. Splitting means the amount is
+on screen before it is recorded, which is the difference between a misheard
+number that is fixable and one that quietly corrupts a balance.
+
+### 16.4 Known gaps
+
+- **No edit step.** The user can confirm or discard, not correct a field in
+  place. Correcting means saying it again.
+- **`transfer` is refused**, matching the MCP write tool. It needs a read-back
+  naming both accounts.
+- **No audit trail.** Same gap as §15.7: the transaction row records what was
+  written, not that a voice path wrote it.
