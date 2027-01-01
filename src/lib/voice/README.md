@@ -111,54 +111,100 @@ recogniser is the binding constraint rather than the extractor:
   evidence is the transcript. Recovering the spoken 250 needs the audio, not a
   better prompt.
 
-## The transcription provider, and two defects it exposed
+## The transcription provider, measured
 
 Voice capture is wired to `/voice` through `/api/voice/transcribe` and
-`/api/voice/commit`. The recogniser is separate from the chat provider because
-OpenRouter and NVIDIA NIM serve no `/audio/transcriptions` endpoint.
+`/api/voice/commit`. The recogniser is configured separately from the chat
+provider (`TRANSCRIBE_BASE_URL`, `TRANSCRIBE_API_KEY`, `TRANSCRIBE_MODEL`)
+because OpenRouter and NVIDIA NIM serve no `/audio/transcriptions` endpoint.
 
-Measured on 30 committed recordings against Groq's `whisper-large-v3`:
+Every candidate below was run over the same 30 committed recordings, scored on
+the number the speaker said rather than on how the text looks.
 
-| Attempt                             | Wrong script | Amount intact                  |
-| ----------------------------------- | ------------ | ------------------------------ |
-| auto-detect, with an English prompt | 7/23         | 21/30                          |
-| auto-detect, no prompt              | 0/30         | not re-scored, quota exhausted |
+| Recogniser                     | Where          | Amount intact | Per clip | Notes                                                 |
+| ------------------------------ | -------------- | ------------- | -------- | ----------------------------------------------------- |
+| `gemini/gemini-transcribe-1`   | OmniRoute      | **27/30**     | ~1.0s    | Best. Correct Tamil script, correct English.          |
+| `whisper-large-v3`             | Groq free tier | 21/30         | ~2s      | 100 requests/day cap.                                 |
+| `faster-whisper large-v3` int8 | local CPU      | not scored    | ~36s     | Accuracy reference, far too slow to iterate on.       |
+| `faster-whisper small` int8    | local CPU      | not scored    | ~12s     | Loads in 25s, decode 5s. Slower than the hosted call. |
+| `tinyasr` `ta-te-kn-ml`        | local CPU      | 21/30         | ~0.8s    | Fast, but the pack has no English. See below.         |
 
-**Defect 1: auto-detect guesses the wrong Indian language.** Tamil clips were
-returned as Kannada or Telugu, English clips as Telugu, in that script:
+The measured run through the app's own code path
+(`pnpm voice:verify-asr`, which goes through `transcribeAudio` including the
+retry ladder) is `usable 30/30, amount intact 27/30, needed a retry: 1`. The one
+retry fired on `r-ta-12`, which came back in Malayalam first and recovered as
+correct Tamil.
+
+### Why not the local models
+
+`faster-whisper` is already installed and large-v3 is already in the Hugging Face
+cache, so it costs nothing to run. It is also 36 seconds per clip on this box,
+which makes a 30-file pass an 18-minute job and iteration impossible.
+
+`tinyasr` is the interesting one: 24 seconds for all 30 files, roughly 25x faster
+than large-v3, and it got the Tamil amounts right. It cannot be used for this
+product as shipped. Its models are language _packs_, and auto-detection only
+picks among the pack's members. The only pack covering Tamil (`ta-te-kn-ml`) has
+no English, so an English clip is forced into Telugu, Kannada or Malayalam:
+
+```
+"I paid $20 for coffee."     ->  Kannada script
+"I paid 1200 rupees petrol"  ->  Malayalam script
+```
+
+The amounts often survive that, but the transcript does not, and the guard's
+central check is whether the amount appears in the speaker's own words. It is
+kept as a candidate for a future pack that includes `en`, not wired in.
+
+`scripts/local-asr-server.py` serves `faster-whisper` behind the same
+OpenAI-compatible endpoint (`pnpm voice:asr-server`) for offline work. It accepts
+`prompt` and ignores it deliberately: see below.
+
+### Two defects the recordings exposed
+
+**Auto-detect picks the wrong Indian language.** Against Groq, Tamil clips came
+back as Kannada or Telugu and English clips as Telugu, transcribed in that
+script:
 
 ```
 "எண்ணூறு ரூபாய் மின்சார பில் கட்டினேன்"   ->  ಎನ್ನೂರು ರೂಬಾಯ್ ಮಿಂಸಾರಬಿಲ್ ಕಟಿನೆನ್
 "I paid 250 rupees to the auto driver" ->  పిక్టి రూపిస్ కాస్ టూదా ఆటో డ్రివర్
 ```
 
-The fix is in `transcribe.ts`: the text is classified by script, and an
-out-of-scope script or an empty result is retried with `language: 'ta'`, then
-`'en'`. The extra call only happens on cases that already failed.
+7 of 23 completed cases. `transcribeAudio` now classifies the returned text by
+script and retries with `language: 'ta'`, then `'en'`, when the result is out of
+scope or empty. The extra call only happens on cases that already failed.
 
-The SDK's own `language` field is not used for this decision. `@ai-sdk/openai`
-maps the provider's language name through a fixed table that has `tamil` and
-`kannada` but not `telugu`, so a Telugu detection arrives as `undefined` and is
-indistinguishable from "not detected".
+The SDK's own `language` field cannot drive that decision: `@ai-sdk/openai` maps
+the provider's language name through a table with `tamil` and `kannada` but no
+`telugu`, so a Telugu detection arrives as `undefined`, indistinguishable from
+"not detected". The script of the text is a fact about the output.
 
-**Defect 2: an English prompt makes Whisper translate instead of transcribe.**
-A prompt naming the domain and the rupee vocabulary was in the first version. It
-caused the model to return Tamil lines in English:
+**An English prompt made Whisper translate instead of transcribe.** The first
+version sent a prompt naming the domain and the rupee vocabulary. It turned the
+Tamil electricity-bill line into "I have paid Rs. 800 in the minicab". With the
+prompt removed, the same file returns correct Tamil. A translation rewrites the
+speaker's words, which is exactly what the guard checks against, so the prompt
+was removed rather than tuned.
 
-```
-prompt present:  "I have paid Rs. 800 in the minicab."
-prompt removed:  "800 ரூபாய் மின்சாரபில் கட்டினேன்"
-```
+## The guard's remaining hole, now measured
 
-That breaks the guard's central check, which is whether the extracted amount
-appears in the speaker's own words. A translation rewrites those words, so the
-guard would be verifying a sentence nobody said. The prompt was removed, not
-tuned.
+The three amount misses in the 27/30 run, and what the guard does with them:
 
-**Not verified**: the amount-intact number after removing the prompt. Groq's free
-tier caps `whisper-large-v3` at 100 requests per day and the probe exhausted it.
-`pnpm voice:verify-asr` re-runs the same 30 files and prints per-file amounts,
-attempts and the retry count.
+| Case       | Said | Transcribed | Guard | Outcome              |
+| ---------- | ---- | ----------- | ----- | -------------------- |
+| `r-tan-09` | 900  | 90          | write | **posts 90**         |
+| `r-tan-08` | 250  | 290         | write | **posts 290**        |
+| `r-tan-12` | 180  | 150         | ask   | caught, wrong reason |
+
+Two of three wrong amounts would reach the ledger silently. This is the same hole
+the street batch found, and it is structural: the guard's only evidence is the
+transcript, and 90 is a perfectly plausible number inside "டயப்பருக்கு 90 ரூபாய்
+செலவு". Recovering the spoken 900 needs the audio, not a better prompt.
+
+Until that is solved, voice capture is not safe for unattended use on amounts
+where a digit can vanish. The read-back screen exists for exactly this, which is
+why `/api/voice/commit` refuses a write the user has not been shown.
 
 ## The street batch, and the hole it found
 
@@ -255,7 +301,7 @@ The second one is caught by a separate rule. 45.5 is a fractional amount, which
 in a ledger of rupees and paise means a misread number, not a real one, so the
 guard asks.
 
-## Two failure modes this harness found## Two failure modes this harness found that no amount of prompting fixed
+## Two failure modes this harness found that no amount of prompting fixed
 
 **1. A spoken number word at the wrong magnitude.** From the first recording:
 

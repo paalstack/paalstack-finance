@@ -62,9 +62,26 @@ type Result = {
 const rows = loadPrompts();
 const meta = new Map(rows.map((r) => [r.id, r]));
 
+/**
+ * `--filter=<substring>` and `--limit=<n>` exist because a full pass is slow.
+ *
+ * Large-v3 on CPU takes roughly 36 seconds per file here, so all 30 recordings
+ * is 18 minutes: fine as a nightly check, useless for iterating on one failure.
+ * The filter is a plain substring match on the prompt id.
+ */
+const arg = (name: string): string | null => {
+  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return hit ? hit.slice(name.length + 3) : null;
+};
+
+const filter = arg('filter');
+const limit = arg('limit') ? Number(arg('limit')) : null;
+
 const files = readdirSync('voice-recordings/audio')
   .filter((f) => /\.(wav|m4a|webm|mp3|ogg|opus)$/i.test(f))
+  .filter((f) => (filter ? f.includes(filter) : true))
   .sort()
+  .slice(0, limit ?? undefined)
   .map((f) => `voice-recordings/audio/${f}`);
 
 const results: Result[] = [];

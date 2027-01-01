@@ -30,6 +30,7 @@
     "clean:all": "rm -rf .next node_modules pnpm-lock.yaml",
     "voice:guard-check": "tsx --env-file-if-exists=.env.local scripts/voice-guard-check.ts",
     "voice:verify-asr": "tsx --env-file-if-exists=.env.local scripts/verify-voice-asr.ts",
+    "voice:asr-server": "python3 scripts/local-asr-server.py",
     "voice:record-scaffold": "tsx scripts/voice-record-scaffold.ts",
     "voice:record-eval": "tsx --env-file-if-exists=.env.local scripts/voice-record-eval.ts",
     "voice:asr-eval": "tsx --env-file-if-exists=.env.local scripts/voice-asr-eval.ts",
