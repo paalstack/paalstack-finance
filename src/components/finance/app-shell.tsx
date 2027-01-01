@@ -10,6 +10,7 @@ import { useFinanceStore } from '@/store/finance';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard' },
+  { href: '/voice', label: 'Voice' },
   { href: '/assistant', label: 'Assistant' },
   { href: '/accounts', label: 'Accounts' },
   { href: '/transactions', label: 'Transactions' },

@@ -8,6 +8,7 @@ import { db } from '@/lib/db';
 import { idempotencyKeys } from '@/lib/db/schema/idempotency-keys';
 import { formatCurrency } from '@/lib/utils/currency';
 import { ValidationError } from '@/lib/utils/error';
+import { todayInIndia } from '@/lib/utils/today';
 import {
   CONFIRMATION_THRESHOLD,
   INCOME_CONFIRMATION_THRESHOLD,
@@ -58,18 +59,11 @@ import { type FinanceTool } from './tools';
 /**
  * Today as YYYY-MM-DD in the user's own day.
  *
- * `new Date().toISOString().slice(0, 10)` is UTC, which is wrong for the five and
- * a half hours after midnight IST: a transaction recorded at 02:00 local would be
- * dated yesterday. This product is Indian-first, so the check names the zone
- * explicitly rather than trusting the server clock, which on Vercel is UTC.
+ * Defined in `lib/utils/today` and re-exported here so the MCP write path and
+ * the voice path cannot disagree about what day it is, and so a route that only
+ * needs a date does not have to import the ledger write machinery to get one.
  */
-export const todayInIndia = (now = new Date()): string =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
+export { todayInIndia } from '@/lib/utils/today';
 
 /**
  * The tool's input.

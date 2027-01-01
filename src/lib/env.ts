@@ -17,6 +17,16 @@ export const env = createEnv({
     AI_MODEL: z.string().min(1).default('meta-llama/llama-3.3-70b-instruct:free'),
     AI_BASE_URL: z.url().optional(),
 
+    // Speech to text for voice capture — optional, and separate from the chat
+    // provider above. OpenRouter and NVIDIA NIM serve no transcription
+    // endpoint, so pointing voice at AI_PROVIDER would fail at the first
+    // recording. Any OpenAI-compatible /v1/audio/transcriptions endpoint works:
+    // OpenAI itself, Groq's Whisper, or a local faster-whisper server.
+    TRANSCRIBE_BASE_URL: z.url().optional(),
+    TRANSCRIBE_API_KEY: z.string().min(1).optional(),
+    TRANSCRIBE_MODEL: z.string().min(1).default('whisper-1'),
+    TRANSCRIBE_LANGUAGE: z.string().min(2).max(5).optional(),
+
     // Email delivery via Resend — optional. lib/email degrades gracefully when
     // unset: invite creation still succeeds and returns a shareable accept link.
     RESEND_API_KEY: z.string().min(1).optional(),
@@ -67,6 +77,10 @@ export const env = createEnv({
     AI_API_KEY: process.env.AI_API_KEY,
     AI_MODEL: process.env.AI_MODEL,
     AI_BASE_URL: process.env.AI_BASE_URL,
+    TRANSCRIBE_BASE_URL: process.env.TRANSCRIBE_BASE_URL,
+    TRANSCRIBE_API_KEY: process.env.TRANSCRIBE_API_KEY,
+    TRANSCRIBE_MODEL: process.env.TRANSCRIBE_MODEL,
+    TRANSCRIBE_LANGUAGE: process.env.TRANSCRIBE_LANGUAGE,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL,
     SENTRY_DSN: process.env.SENTRY_DSN,
