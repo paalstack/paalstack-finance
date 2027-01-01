@@ -142,19 +142,21 @@ cache, so it costs nothing to run. It is also 36 seconds per clip on this box,
 which makes a 30-file pass an 18-minute job and iteration impossible.
 
 `tinyasr` is the interesting one: 24 seconds for all 30 files, roughly 25x faster
-than large-v3, and it got the Tamil amounts right. It cannot be used for this
-product as shipped. Its models are language _packs_, and auto-detection only
-picks among the pack's members. The only pack covering Tamil (`ta-te-kn-ml`) has
-no English, so an English clip is forced into Telugu, Kannada or Malayalam:
+than large-v3, and Tamil amounts came through intact. Its models are language
+_packs_, and a pack is fixed when the `Model` is constructed, so serving Tamil
+and English means loading two: `ta-te-kn-ml` and `en-es-it-pt`. Feeding English
+to the Tamil pack is what produces the failures below, and it is a
+configuration mistake rather than a model limit:
 
 ```
-"I paid $20 for coffee."     ->  Kannada script
-"I paid 1200 rupees petrol"  ->  Malayalam script
+"I paid $20 for coffee."     ->  Kannada script     (English sent to ta-te-kn-ml)
+"I paid 1200 rupees petrol"  ->  Malayalam script    (same)
 ```
 
-The amounts often survive that, but the transcript does not, and the guard's
-central check is whether the amount appears in the speaker's own words. It is
-kept as a candidate for a future pack that includes `en`, not wired in.
+`scripts/tinyasr-transcribe.py` picks the pack per clip and passes the language
+explicitly, which is what the measurement in the next section uses. It stays a
+candidate rather than the default: correct script is not the same as correct
+amount, and the amounts are where it loses to the hosted option.
 
 `scripts/local-asr-server.py` serves `faster-whisper` behind the same
 OpenAI-compatible endpoint (`pnpm voice:asr-server`) for offline work. It accepts
@@ -364,6 +366,56 @@ Record the remaining lines one file per line, not one memo per batch:
 each, `python3 scripts/voice-transcribe-pending.py` transcribes them in one pass,
 and `pnpm voice:record-eval` scores. The per-line route exists because the
 splitter's labelling is the weakest link in the measurement, not the extractor.
+
+## The malformed number, which is a guard rule now
+
+Transcribing the pack with tinyasr produced three numbers that lost a digit and
+kept their comma. A comma is a thousands separator and both groupings end in
+three digits, so `22,00` is not a number:
+
+| Said                      | Heard   | Posted | Before the fix |
+| ------------------------- | ------- | ------ | -------------- |
+| HDFC home loan EMI 22,000 | `22,00` | 2,200  | written        |
+| 12,000 on baby diapers    | `12,00` | 1,200  | written        |
+| got 5,000 from Ramesh     | `5,00`  | 500    | written        |
+
+All three parsed cleanly, appeared in the transcript, and passed
+`checkAmountSupported`, because the damaged string really is a number the
+transcript contains. The evidence is wrong and no downstream check can tell.
+
+`hasMalformedGrouping` in `amount-check.ts` refuses that shape, and the guard
+asks with `malformed_grouping` instead of writing. It is deterministic, needs no
+model, and holds for any recogniser that formats numbers. Unsafe writes on this
+batch went from 6 to 4.
+
+The four that remain are digit drops with no structural signature:
+
+| Said                | Heard   | Posted |
+| ------------------- | ------- | ------ |
+| Electricity 1100    | `100`   | 100    |
+| Petrol 250          | `29`    | 29     |
+| Diapers 900         | `90`    | 90     |
+| Saravana Stores 450 | `fifty` | 50     |
+
+Nothing in the transcript separates those from a correctly heard smaller
+number. That is the limit of a transcript-only guard, and it is why the lever
+here is the recogniser, not a smarter rule.
+
+### A second recogniser as an agreement check
+
+Across the 30 clips, whisper and tinyasr returned the same amount on 22. Of the 8
+they disagreed on, 6 were cases where whisper had the right amount and tinyasr
+was off by exactly one digit; in the other 2 neither was right. Decoding twice
+and asking on disagreement would catch those 6, at the cost of a second decode
+per transaction and a question on every genuine disagreement. Worth measuring
+before anyone builds it.
+
+### What this batch did not measure
+
+Language was forced per clip from `prompts.json`, not detected. tinyasr's own
+detection only picks among the languages in the loaded pack, so a
+`language match: 30/30` line from this run means nothing, and detection is
+unmeasured for this recogniser.
 
 ## Adding a case
 

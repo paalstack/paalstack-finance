@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   amountIsNumberFragment,
   checkAmountSupported,
+  hasMalformedGrouping,
   numberParts,
   spokenNumbers,
 } from './amount-check';
@@ -274,5 +275,39 @@ describe('guardExtraction with the amount check', () => {
       today: TODAY,
     });
     expect(decision.action).toBe('write');
+  });
+});
+
+/**
+ * The tinyasr run over the recording pack produced three numbers that lost a
+ * digit and kept their comma: "22,000" heard as "22,00", "12,000" as "12,00",
+ * "5,000" as "5,00". All three parsed cleanly as 2,200, 1,200 and 500 and would
+ * have posted ten times low.
+ */
+describe('hasMalformedGrouping', () => {
+  it('flags a trailing group that is not three digits', () => {
+    expect(hasMalformedGrouping('STFC home loan EMI 22,00 debated.')).toBe(true);
+    expect(hasMalformedGrouping('Spend 12,00 rupees on baby diapers.')).toBe(true);
+    expect(hasMalformedGrouping('I got 5,00 rupees from Ramesh.')).toBe(true);
+  });
+
+  it('accepts well-formed Western grouping', () => {
+    expect(hasMalformedGrouping('I paid 1,200 rupees for petrol.')).toBe(false);
+    expect(hasMalformedGrouping('Spent 12,000 rupees on baby diapers.')).toBe(false);
+    expect(hasMalformedGrouping('HDFC home loan EMI 22,000 debited.')).toBe(false);
+  });
+
+  it('accepts well-formed Indian grouping', () => {
+    expect(hasMalformedGrouping('spent 1,50,000 on a plot')).toBe(false);
+    expect(hasMalformedGrouping('paid 2,50,00,000 for the flat')).toBe(false);
+  });
+
+  it('does not fire on a number with no comma at all', () => {
+    // 2200 with no separator is just 2200. There is nothing to see.
+    expect(hasMalformedGrouping('spent 2200 on rent')).toBe(false);
+  });
+
+  it('does not fire on Tamil or English text with no digits', () => {
+    expect(hasMalformedGrouping('மூவாயிரம் ரூபாய் வீட்டு வாடகை கொடுத்தேன்')).toBe(false);
   });
 });

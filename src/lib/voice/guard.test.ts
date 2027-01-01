@@ -331,3 +331,37 @@ describe('voiceExtractionSchema', () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe('malformed comma grouping', () => {
+  it('asks instead of writing when the transcript lost a digit', () => {
+    const decision = guardExtraction({
+      utterance: 'STFC home loan EMI 22,00 debated.',
+      extraction: extraction({ amount: 2200, item: 'home loan EMI', category: 'EMI' }),
+      today: TODAY,
+    });
+
+    expect(decision.action).toBe('ask');
+    expect((decision as { reason: GuardReason }).reason).toBe('malformed_grouping');
+  });
+
+  it('asks on a short income as well, where a silent error is worst', () => {
+    const decision = guardExtraction({
+      utterance: 'I got 5,00 rupees from Ramesh.',
+      extraction: extraction({ type: 'income', amount: 500, category: 'Other' }),
+      today: TODAY,
+    });
+
+    expect(decision.action).toBe('ask');
+    expect((decision as { reason: GuardReason }).reason).toBe('malformed_grouping');
+  });
+
+  it('leaves a correctly grouped number alone', () => {
+    const decision = guardExtraction({
+      utterance: 'I paid 1,200 rupees for petrol.',
+      extraction: extraction({ amount: 1200 }),
+      today: TODAY,
+    });
+
+    expect(decision.action).toBe('write');
+  });
+});

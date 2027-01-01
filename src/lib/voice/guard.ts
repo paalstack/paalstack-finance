@@ -1,6 +1,7 @@
 import {
   amountIsNumberFragment,
   checkAmountSupported,
+  hasMalformedGrouping,
   numberParts,
   spokenNumbers,
 } from './amount-check';
@@ -36,6 +37,7 @@ export type GuardReason =
   | 'ambiguous_direction'
   | 'implausible_amount'
   | 'fractional_amount'
+  | 'malformed_grouping'
   | 'future_date';
 
 /**
@@ -305,6 +307,31 @@ export const guardExtraction = ({
       action: 'ask',
       reason: 'unverifiable_amount',
       question: `I heard ${formatAmount(extraction)} but not the number you said. How much was it?`,
+    };
+  }
+
+  /**
+   * A number that lost a digit on the way out of the recogniser.
+   *
+   * "22,00" is not a number. A comma is a thousands separator and both the
+   * Western and Indian groupings end in three digits, so a final group of two
+   * is a digit that went missing. The extractor reads it as 2,200, the support
+   * check agrees because "22,00" really is in the transcript, and the ledger
+   * takes a number that is ten times too small.
+   *
+   * Measured on ten English clips through tinyasr: "22,000" heard as "22,00",
+   * "12,000" as "12,00", "5,000" as "5,00". Three silent ten-times errors in
+   * one batch, and none of them detectable from the transcript, because the
+   * transcript is the thing that is damaged.
+   *
+   * The check is on the utterance, not the amount, because the amount is what
+   * the damaged text produced. Only the shape of the spoken number can tell.
+   */
+  if (hasMalformedGrouping(utterance)) {
+    return {
+      action: 'ask',
+      reason: 'malformed_grouping',
+      question: `I heard ${formatAmount(extraction)}, but the number in the transcript looks like it lost a digit. How much was it?`,
     };
   }
 

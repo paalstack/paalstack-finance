@@ -452,6 +452,38 @@ export const amountIsNumberFragment = (amount: number, utterance: string): boole
   return parts.some((part) => Math.abs(part - amount) <= TOLERANCE);
 };
 
+/**
+ * Comma groups no one could have written.
+ *
+ * A comma in a number is a thousands separator, and both the Western grouping
+ * (1,200) and the Indian one (1,50,000) end in exactly three digits. So "22,00"
+ * is not a number, it is a number that lost its last digit, and the recogniser
+ * is where it went.
+ *
+ * Measured, not hypothetical. Transcribing the recording pack with tinyasr
+ * produced three of them in ten English clips:
+ *
+ *   said: HDFC home loan EMI 22,000 debited.    heard: 22,00   -> posted 2,200
+ *   said: Spent 12,000 rupees on baby diapers.  heard: 12,00   -> posted 1,200
+ *   said: I got 5,000 rupees from Ramesh.       heard: 5,00    -> posted 500
+ *
+ * Every one of those parses cleanly, appears in the transcript, and passes
+ * `checkAmountSupported`, because the damaged string IS a number the transcript
+ * contains. The evidence is wrong, and no downstream check can tell. Asking is
+ * the only honest answer.
+ */
+const COMMA_GROUP = /\d{1,3}(?:,\d+)+/g;
+
+export const hasMalformedGrouping = (utterance: string): boolean =>
+  (utterance.match(COMMA_GROUP) ?? []).some((match) => {
+    const groups = match.split(',');
+    const last = groups[groups.length - 1] ?? '';
+    // The final group is three digits in both groupings. Anything else means a
+    // digit was dropped, which is the failure this exists to catch.
+    if (last.length !== 3) return true;
+    return groups.slice(0, -1).some((group) => group.length === 0 || group.length > 3);
+  });
+
 export type AmountSupport =
   { supported: true; matched: SpokenNumber } | { supported: false; heard: SpokenNumber[] };
 
