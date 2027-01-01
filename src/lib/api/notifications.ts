@@ -41,13 +41,7 @@ export const listNotifications = async (
 };
 
 /** Cursor for a notification row. Sorts on `createdAt`, then `id` as tiebreaker. */
-export const notificationCursor = (row: { createdAt: Date; id: string }): CursorPayload => ({
-  // `d` is part of the shared cursor shape; for notifications the date part of the
-  // key is unused, so it mirrors the timestamp rather than inventing a third field.
-  d: row.createdAt.toISOString().slice(0, 10),
-  t: row.createdAt.toISOString(),
-  i: row.id,
-});
+export { notificationCursor } from './notification-cursor';
 
 export const unreadCount = async (userId: string): Promise<number> => {
   const [row] = await db

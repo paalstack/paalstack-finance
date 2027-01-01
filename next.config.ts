@@ -1,5 +1,5 @@
 import withBundleAnalyzer from '@next/bundle-analyzer';
-import { withSentryConfig } from '@sentry/nextjs';
+import { withSentryConfig } from '@sentry/nextjs/config';
 import type { NextConfig } from 'next';
 
 const SECURITY_HEADERS = [
@@ -12,7 +12,10 @@ const SECURITY_HEADERS = [
 
 // Same host PostHog is initialized with in `lib/analytics/posthog-provider.tsx`.
 const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_HOST ?? 'https://us.i.posthog.com';
-const posthogAssetsHost = posthogHost.replace(/^https:\/\/(us|eu)\.i\.posthog\.com$/, 'https://$1-assets.i.posthog.com');
+const posthogAssetsHost = posthogHost.replace(
+  /^https:\/\/(us|eu)\.i\.posthog\.com$/,
+  'https://$1-assets.i.posthog.com'
+);
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -70,8 +73,15 @@ const configWithSentry = withSentryConfig(nextConfig, {
   // blockers / corporate proxies don't drop error reports.
   tunnelRoute: '/monitoring',
 
-  disableLogger: true,
-  automaticVercelMonitors: true,
+  // `bundleSizeOptimizations` replaces `disableLogger`, and is the only form
+  // that also applies under Turbopack, which this build uses.
+  bundleSizeOptimizations: {
+    excludeDebugStatements: true,
+  },
+
+  webpack: {
+    automaticVercelMonitors: true,
+  },
 });
 
 // `ANALYZE=true pnpm build` opens an interactive treemap of the client/server

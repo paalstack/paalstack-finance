@@ -1,5 +1,6 @@
 import {
   and,
+  arrayOverlaps,
   asc,
   desc,
   eq,
@@ -144,6 +145,8 @@ export type ListTransactionsOptions = {
   minAmount?: number;
   maxAmount?: number;
   search?: string;
+  /** Matches any of these tags (array overlap), same as the web client's `overlaps`. */
+  tags?: string[];
   /** `limit + 1` is fetched to detect another page; the caller trims. */
   limit: number;
   cursor?: CursorPayload | null;
@@ -186,6 +189,13 @@ export const listTransactions = async (options: ListTransactionsOptions) => {
     );
   }
   if (options.cursor) filters.push(transactionCursorPredicate(options.cursor));
+
+  // A tag filter that is accepted and then ignored is worse than a rejected one:
+  // the caller gets a full page back and believes it is filtered. Overlap matches
+  // any of the requested tags, which is what the web client's `.overlaps()` does.
+  if (options.tags && options.tags.length > 0) {
+    filters.push(arrayOverlaps(transactions.tags, options.tags));
+  }
 
   return db
     .select()

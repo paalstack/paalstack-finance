@@ -77,6 +77,7 @@ export const GET = async (request: Request) => {
       minAmount: filter.minAmount,
       maxAmount: filter.maxAmount,
       search: filter.search,
+      tags: filter.tags,
       limit: filter.limit + 1,
       cursor: filter.cursor ? decodeCursor(filter.cursor) : null,
     });

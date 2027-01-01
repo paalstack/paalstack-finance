@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { notificationCursor } from './notification-cursor';
 import { type CursorPayload } from './pagination';
 
 /**
@@ -11,8 +12,7 @@ import { type CursorPayload } from './pagination';
  */
 
 describe('notification cursor', () => {
-  it('encodes the timestamp and id, and mirrors the date part', async () => {
-    const { notificationCursor } = await import('./notifications');
+  it('encodes the timestamp and id, and mirrors the date part', () => {
     const row = { createdAt: new Date('2026-12-30T10:11:12.000Z'), id: 'abc-123' };
     const cursor: CursorPayload = notificationCursor(row);
 
