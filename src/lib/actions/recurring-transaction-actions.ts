@@ -1,6 +1,5 @@
 'use server';
 
-import { addDays, addMonths, addWeeks, addYears } from 'date-fns';
 import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
@@ -18,6 +17,7 @@ import {
 } from '@/lib/actions/_shared/ownership';
 import { db } from '@/lib/db';
 import { recurringTransactions, transactions } from '@/lib/db/schema';
+import { nextRunDate } from '@/lib/recurring/schedule';
 import { toISODateString } from '@/lib/utils/date';
 import {
   type CreateRecurringTransactionInput,
@@ -33,20 +33,15 @@ import type { Transaction } from '@/lib/db/schema/transactions';
 
 const revalidate = () => revalidatePath('/', 'layout');
 
-const computeNextRunDate = (from: Date, frequency: RecurringFrequencyValue): string => {
-  switch (frequency) {
-    case 'daily':
-      return toISODateString(addDays(from, 1));
-    case 'weekly':
-      return toISODateString(addWeeks(from, 1));
-    case 'biweekly':
-      return toISODateString(addWeeks(from, 2));
-    case 'monthly':
-      return toISODateString(addMonths(from, 1));
-    case 'yearly':
-      return toISODateString(addYears(from, 1));
-  }
-};
+/**
+ * One advance rule for the whole codebase.
+ *
+ * This used to be a private copy here. The scheduled runner needs the same
+ * arithmetic, and two copies of "what is a month later" is how a 31st-of-the-month
+ * bill quietly becomes the 28th on one path and stays the 31st on the other.
+ */
+const computeNextRunDate = (from: Date | string, frequency: RecurringFrequencyValue): string =>
+  nextRunDate(typeof from === 'string' ? from : toISODateString(from), frequency);
 
 export const createRecurringTransactionAction = async (
   input: CreateRecurringTransactionInput
@@ -67,8 +62,7 @@ export const createRecurringTransactionAction = async (
       }
       if (data.categoryId) await assertCategoryUsable(tx, userId, data.categoryId);
 
-      const startDate = new Date(data.startDate);
-      const nextRunDate = computeNextRunDate(startDate, data.frequency);
+      const firstRunDate = computeNextRunDate(data.startDate, data.frequency);
 
       const [recurring] = await tx
         .insert(recurringTransactions)
@@ -84,7 +78,7 @@ export const createRecurringTransactionAction = async (
           frequency: data.frequency,
           startDate: data.startDate,
           endDate: data.endDate ?? null,
-          nextRunDate,
+          nextRunDate: firstRunDate,
           autoPost: data.autoPost,
         })
         .returning();
@@ -134,12 +128,12 @@ export const updateRecurringTransactionAction = async (
         await assertCategoryUsable(tx, userId, data.categoryId);
       }
 
-      // Recompute nextRunDate if frequency or startDate changed
-      let nextRunDate: string | undefined;
+      // Recompute the next run if frequency or start date changed
+      let advancedDate: string | undefined;
       if (data.frequency || data.startDate) {
         const freq = data.frequency ?? existing.frequency;
         const start = new Date(data.startDate ?? existing.startDate);
-        nextRunDate = computeNextRunDate(start, freq);
+        advancedDate = computeNextRunDate(start, freq);
       }
 
       const [updated] = await tx
@@ -157,7 +151,7 @@ export const updateRecurringTransactionAction = async (
           ...(data.endDate !== undefined && { endDate: data.endDate }),
           ...(data.autoPost !== undefined && { autoPost: data.autoPost }),
           ...(data.isActive !== undefined && { isActive: data.isActive }),
-          ...(nextRunDate !== undefined && { nextRunDate }),
+          ...(advancedDate !== undefined && { nextRunDate: advancedDate }),
           updatedAt: new Date(),
         })
         .where(and(eq(recurringTransactions.id, data.id), eq(recurringTransactions.userId, userId)))
@@ -291,11 +285,11 @@ export const postRecurringTransactionNowAction = async (
         toAccountId: recurring.toAccountId ?? undefined,
       });
 
-      const nextRunDate = computeNextRunDate(new Date(recurring.nextRunDate), recurring.frequency);
+      const advancedDate = computeNextRunDate(recurring.nextRunDate, recurring.frequency);
 
       const [updatedRecurring] = await tx
         .update(recurringTransactions)
-        .set({ lastRunDate: today, nextRunDate, updatedAt: new Date() })
+        .set({ lastRunDate: today, nextRunDate: advancedDate, updatedAt: new Date() })
         .where(and(eq(recurringTransactions.id, id), eq(recurringTransactions.userId, userId)))
         .returning();
 

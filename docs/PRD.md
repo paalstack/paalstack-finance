@@ -105,7 +105,7 @@ Verified against the code on 2026-12-31.
 | MCP server                                                | Implemented, 7 tools                     | `src/app/api/mcp/route.ts`, `src/lib/mcp/**`, `@modelcontextprotocol/server` 2.6.0 in `package.json`; contract section 15 |
 | Mobile app                                                | **Not built**                            | Single Next.js app, no monorepo or `apps/` directory                                                                      |
 | Notification producers                                    | **Not built**                            | Routes read and mark read; nothing creates a notification outside the seed                                                |
-| Recurring auto-post                                       | **Not built**                            | Schema and validation only; needs a scheduler                                                                             |
+| Recurring auto-post                                       | Implemented                              | `src/lib/recurring/**`, `src/app/api/cron/recurring/route.ts`, hourly cron in `vercel.json`                               |
 
 ### 2.1 Resolved defects from v1.0
 

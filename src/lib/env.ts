@@ -32,6 +32,12 @@ export const env = createEnv({
     RESEND_API_KEY: z.string().min(1).optional(),
     RESEND_FROM_EMAIL: z.string().min(1).default('PaalStack Finance <onboarding@paalstack.com>'),
 
+    // Shared secret for the scheduled endpoints. Vercel sends it as a bearer
+    // token when the invocation comes from a cron; anything else is rejected.
+    // Optional so a local checkout does not need it, and the route answers 503
+    // rather than running unprotected when it is unset.
+    CRON_SECRET: z.string().min(16).optional(),
+
     // Error monitoring via Sentry — optional. No-ops entirely when unset.
     SENTRY_DSN: z.url().optional(),
     SENTRY_ORG: z.string().min(1).optional(),
@@ -83,6 +89,7 @@ export const env = createEnv({
     TRANSCRIBE_LANGUAGE: process.env.TRANSCRIBE_LANGUAGE,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL,
+    CRON_SECRET: process.env.CRON_SECRET,
     SENTRY_DSN: process.env.SENTRY_DSN,
     SENTRY_ORG: process.env.SENTRY_ORG,
     SENTRY_PROJECT: process.env.SENTRY_PROJECT,

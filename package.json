@@ -35,7 +35,8 @@
     "voice:record-scaffold": "tsx scripts/voice-record-scaffold.ts",
     "voice:record-eval": "tsx --env-file-if-exists=.env.local scripts/voice-record-eval.ts",
     "voice:asr-eval": "tsx --env-file-if-exists=.env.local scripts/voice-asr-eval.ts",
-    "voice:script": "python3 scripts/voice-script.py"
+    "voice:script": "python3 scripts/voice-script.py",
+    "verify:recurring": "tsx --env-file-if-exists=.env.local scripts/verify-recurring-post.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.8",

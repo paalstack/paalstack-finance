@@ -1439,3 +1439,98 @@ number that is fixable and one that quietly corrupts a balance.
   naming both accounts.
 - **No audit trail.** Same gap as §15.7: the transaction row records what was
   written, not that a voice path wrote it.
+
+## 17. Scheduled Jobs
+
+One endpoint, called by Vercel Cron. It is the only write path in this API
+entered without a user session, so it authenticates differently from everything
+above.
+
+### 17.1 `GET /api/cron/recurring`
+
+Posts every recurring transaction whose `next_run_date` has arrived.
+
+**Auth**: `Authorization: Bearer <CRON_SECRET>`. Not a session, not an API token.
+Vercel attaches this header automatically for invocations it originates from
+`vercel.json`'s `crons`.
+
+**`GET`, not `POST`**, because Vercel Cron only issues GET. That makes the URL
+prefetchable in principle, which is exactly why the secret is checked before
+anything else runs.
+
+| Response | Meaning                                                                             |
+| -------- | ----------------------------------------------------------------------------------- |
+| `200`    | The run completed. `posted: 0` is normal and not an error.                          |
+| `401`    | Missing or wrong secret. No detail, deliberately.                                   |
+| `503`    | `CRON_SECRET` is unset. The endpoint refuses rather than posting money unprotected. |
+
+**200 OK**
+
+```json
+{
+  "success": true,
+  "data": {
+    "today": "2027-01-02",
+    "considered": 4,
+    "posted": 5,
+    "skipped": 1,
+    "cappedSchedules": 0,
+    "failures": [],
+    "results": [
+      {
+        "recurringId": "…",
+        "posted": [{ "date": "2027-01-02", "transactionId": "…", "replayed": false }],
+        "skipped": [],
+        "nextRunDate": "2027-02-02",
+        "capped": false,
+        "deactivated": false
+      }
+    ]
+  }
+}
+```
+
+### 17.2 The five rules it enforces
+
+1. **Catch-up, bounded.** A daily schedule untouched for a week posts all seven
+   periods, oldest first, so the ledger does not quietly lose a week of expenses.
+   Capped at 24 periods per schedule per run; `capped: true` says the rest are
+   still owed and the next run continues.
+2. **One period posts once, ever.** The idempotency key is
+   `recurring:<scheduleId>:<periodDate>`, derived rather than generated. Two
+   overlapping invocations, or a run that dies between the insert and the schedule
+   advance, both replay instead of double-posting. `replayed: true` says so.
+3. **`autoPost: false` means remind, not write.** The schedule is not advanced
+   either: the period the user was asked about stays in the queue until they act.
+   A `emi_reminder` notification is created instead.
+4. **Ownership is re-asserted on every post.** An archived or reassigned account
+   stops the schedule with a recorded reason rather than posting anyway. The
+   failed period is not skipped over, so fixing the account and running again
+   picks it up.
+5. **Scope comes from the account.** `recurring_transactions` has no family
+   column, so the family a posted transaction lands in is resolved from the
+   account at post time, not stored when the schedule was created.
+
+### 17.3 Schedule
+
+`0 * * * *` in `vercel.json`, hourly. Hourly rather than daily because
+`next_run_date` is a date: a daily job at a fixed hour would post an item due
+"today" up to 24 hours late depending on when the user created it. Hourly keeps
+the worst case at an hour, and the work is a single indexed query when nothing is
+due.
+
+### 17.4 Known gaps
+
+- **No time-of-day.** `next_run_date` is a `date`, so a bill due on the 5th posts
+  at some point on the 5th, not at 09:00. Adding a time means a column and a
+  timezone per schedule.
+- **No retry after a permanent failure beyond the next run.** An archived account
+  is retried every hour forever until the user fixes it, which is noisy in the log
+  and correct in the ledger.
+- **Reminder dedupe is checked in code, not enforced by the database.** An unread
+  `emi_reminder` naming the same schedule and period suppresses a second one, so
+  hourly runs do not produce 24 identical notifications. If two invocations ever
+  race that check the cost is one duplicate notification, not a duplicate
+  transaction. Making it a partial unique index on
+  `(userId, type, data->>'recurringId', data->>'dueDate')` would close it
+  properly.
