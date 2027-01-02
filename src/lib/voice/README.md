@@ -127,7 +127,7 @@ the number the speaker said rather than on how the text looks.
 | `whisper-large-v3`             | Groq free tier | 21/30         | ~2s      | 100 requests/day cap.                                 |
 | `faster-whisper large-v3` int8 | local CPU      | not scored    | ~36s     | Accuracy reference, far too slow to iterate on.       |
 | `faster-whisper small` int8    | local CPU      | not scored    | ~12s     | Loads in 25s, decode 5s. Slower than the hosted call. |
-| `tinyasr` `ta-te-kn-ml`        | local CPU      | 21/30         | ~0.8s    | Fast, but the pack has no English. See below.         |
+| `tinyasr` two packs            | local CPU      | 21/30         | ~0.5s    | Fast, loses one digit on some amounts. See below.     |
 
 The measured run through the app's own code path
 (`pnpm voice:verify-asr`, which goes through `transcribeAudio` including the
