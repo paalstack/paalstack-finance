@@ -1,9 +1,9 @@
-# PaalStack Finance: Product Requirements Document
+# Paalstack Finance: Product Requirements Document
 
 |                  |                                                                                        |
 | ---------------- | -------------------------------------------------------------------------------------- |
 | **Status**       | Draft v2.1                                                                             |
-| **Owner**        | PaalStack Finance team                                                                 |
+| **Owner**        | Paalstack Finance team                                                                 |
 | **Last updated** | 2026-12-31                                                                             |
 | **Supersedes**   | v1.0 (2026-07-09), a repo audit that described a web-only product without voice or MCP |
 
@@ -18,7 +18,7 @@
 
 ## 1. Overview
 
-PaalStack Finance is a voice-first personal and family money tracker. The intended
+Paalstack Finance is a voice-first personal and family money tracker. The intended
 use is that a person speaks a transaction in the language they actually use for
 money, Tamil or English or a mix of both, and it is recorded, categorised and
 queryable without typing. The web app is the first client, not the product.
@@ -402,7 +402,7 @@ The integration layer that makes the backend independent of any one client.
 
 - Shared empty, loading and error primitives must be used rather than ad hoc
   placeholders.
-- PaalStack UI conventions: Props-API-first components, theme tokens only, no
+- Paalstack UI conventions: Props-API-first components, theme tokens only, no
   native HTML tags where a component exists.
 
 ---

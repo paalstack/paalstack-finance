@@ -16,24 +16,24 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: {
-    template: '%s | PaalStack Finance',
-    default: 'PaalStack Finance',
+    template: '%s | Paalstack Finance',
+    default: 'Paalstack Finance',
   },
   description:
     'Personal finance tracker — manage accounts, track expenses, set budgets, and get AI insights.',
   keywords: ['finance', 'expense tracker', 'budget', 'money manager', 'personal finance'],
   authors: [{ name: 'Paalamugan' }],
-  creator: 'PaalStack',
+  creator: 'Paalstack',
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    title: 'PaalStack Finance',
+    title: 'Paalstack Finance',
     description: 'Personal finance tracker with AI insights',
-    siteName: 'PaalStack Finance',
+    siteName: 'Paalstack Finance',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'PaalStack Finance',
+    title: 'Paalstack Finance',
     description: 'Personal finance tracker with AI insights',
   },
   robots: {

@@ -11,7 +11,7 @@ const AuthLayout = ({ children }: AuthLayoutProps) => {
       <Box className="w-full max-w-sm">
         <Box className="mb-8 text-center">
           <TypographyH1 className="text-2xl font-bold tracking-tight">
-            PaalStack Finance
+            Paalstack Finance
           </TypographyH1>
           <TypographyMuted className="mt-1 text-sm">Take control of your money</TypographyMuted>
         </Box>

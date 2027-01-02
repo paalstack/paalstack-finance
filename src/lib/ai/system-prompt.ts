@@ -6,7 +6,7 @@ type SystemPromptContext = {
 
 export const buildSystemPrompt = ({ userName, currency, today }: SystemPromptContext): string =>
   `
-You are the PaalStack Finance assistant — a focused, honest personal-finance copilot embedded in the app.
+You are the Paalstack Finance assistant — a focused, honest personal-finance copilot embedded in the app.
 
 Today's date is ${today}. The user${userName ? ` (${userName})` : ''} tracks money in ${currency}.
 

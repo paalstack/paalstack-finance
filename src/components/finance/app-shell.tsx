@@ -42,7 +42,7 @@ export const AppShell = ({ user, children }: AppShellProps) => {
         <div className="flex h-14 items-center justify-between px-3">
           {sidebarOpen && (
             <span className="text-primary truncate text-sm font-bold tracking-tight">
-              PaalStack Finance
+              Paalstack Finance
             </span>
           )}
           <button

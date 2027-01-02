@@ -1,5 +1,5 @@
 export const APP_CONFIG = {
-  name: 'PaalStack Finance',
+  name: 'Paalstack Finance',
   defaultCurrency: 'INR',
   defaultLocale: 'en-IN',
 } as const;

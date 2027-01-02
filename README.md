@@ -1,4 +1,4 @@
-# PaalStack Finance
+# Paalstack Finance
 
 Personal (and family-shared) finance tracker — accounts, transactions,
 budgets, loans/EMIs, and an AI assistant for spending insights. Built on
