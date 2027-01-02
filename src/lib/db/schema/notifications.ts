@@ -23,6 +23,17 @@ export const notificationTypeEnum = pgEnum('notification_type', [
   'subscription',
   'ai_insight',
   'system',
+  /**
+   * The guardian's own alerts, which are the reason the product exists.
+   *
+   * `bounce_risk` is separate from `loan_due` because the two say different things: a
+   * loan due is a date approaching, and a bounce risk is a specific debit that will
+   * fail because the money is not projected to be there. Collapsing them would make
+   * the one alert that matters indistinguishable from the one that does not.
+   */
+  'bounce_risk',
+  'salary_plan',
+  'weekly_verdict',
 ]);
 
 export const notifications = pgTable(

@@ -11,6 +11,15 @@ export const ERROR_CODES = {
   DATABASE_ERROR: 'DATABASE_ERROR',
   EXTERNAL_SERVICE_ERROR: 'EXTERNAL_SERVICE_ERROR',
   RATE_LIMITED: 'RATE_LIMITED',
+  /**
+   * The request was valid and the caller is allowed, but there is not enough data
+   * to answer.
+   *
+   * Distinct from a 404: nothing is missing, the user simply has not entered an
+   * account yet. A client shows an empty state for this and an error for the rest,
+   * which it cannot do if both arrive as NOT_FOUND.
+   */
+  NO_DATA: 'NO_DATA',
   UNKNOWN_ERROR: 'UNKNOWN_ERROR',
 } as const;
 
@@ -27,6 +36,7 @@ const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
   DATABASE_ERROR: 500,
   EXTERNAL_SERVICE_ERROR: 502,
   RATE_LIMITED: 429,
+  NO_DATA: 409,
   UNKNOWN_ERROR: 500,
 };
 

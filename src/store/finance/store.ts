@@ -66,7 +66,7 @@ export const useFinanceStore = create<FinanceStore>()(
         reset: () => set(initialState, false, 'reset'),
       }),
       {
-        name: 'paalstack-finance-store',
+        name: 'paalmoney-store',
         partialize: (s) => ({
           theme: s.theme,
           sidebarOpen: s.sidebarOpen,

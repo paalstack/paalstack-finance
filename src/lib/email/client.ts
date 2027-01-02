@@ -59,7 +59,7 @@ const buildInviteHtml = ({
 </head>
 <body>
   <div class="card">
-    <div class="logo">Paalstack Finance</div>
+    <div class="logo">PaalMoney</div>
     <h1>You're invited to join ${familyName}</h1>
     <p><strong>${inviterName}</strong> has invited you to collaborate on family finances.</p>
     <div class="role-badge">Role: ${role.charAt(0).toUpperCase() + role.slice(1)}</div>
@@ -86,7 +86,7 @@ const buildInviteText = ({
     day: 'numeric',
   });
 
-  return `You're invited to join ${familyName} on Paalstack Finance
+  return `You're invited to join ${familyName} on PaalMoney
 
 ${inviterName} has invited you to collaborate on family finances as a ${role}.
 
@@ -104,7 +104,7 @@ export const sendFamilyInviteEmail = async (payload: FamilyInviteEmailPayload): 
   const { error } = await resend.emails.send({
     from,
     to: payload.to,
-    subject: `You're invited to join ${payload.familyName} on Paalstack Finance`,
+    subject: `You're invited to join ${payload.familyName} on PaalMoney`,
     html: buildInviteHtml(payload),
     text: buildInviteText(payload),
   });

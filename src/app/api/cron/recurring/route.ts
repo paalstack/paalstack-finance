@@ -1,4 +1,5 @@
 import { failure, handleRouteError, ok } from '@/lib/api/respond';
+import { produceBounceAlerts } from '@/lib/cashflow/bounce-alerts';
 import { env } from '@/lib/env';
 import { produceNotifications } from '@/lib/notifications/producers';
 import { postDueRecurringTransactions } from '@/lib/recurring/post-due';
@@ -84,6 +85,17 @@ export const GET = async (request: Request) => {
     const notificationsOutcome = await produceNotifications();
 
     /**
+     * The bounce-risk alert runs last, because it is the one that reads the balances
+     * the posts above just changed.
+     *
+     * A debit that will fail is the highest-value alert this product sends, so it is
+     * deliberately after everything that can change a balance and outside the
+     * recurring run's own error handling: a failure there must not lose the record of
+     * what was posted.
+     */
+    const bounceOutcome = await produceBounceAlerts();
+
+    /**
      * A run that posted nothing and considered nothing is still a 200.
      *
      * It is the normal case most of the time: the cron fires daily and most days have
@@ -99,6 +111,7 @@ export const GET = async (request: Request) => {
       failures: outcome.failures,
       results: outcome.results,
       notifications: notificationsOutcome,
+      bounceAlerts: bounceOutcome,
     });
   } catch (error) {
     logger.error('Recurring cron run failed', {

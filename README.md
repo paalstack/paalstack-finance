@@ -1,12 +1,75 @@
-# Paalstack Finance
+# PaalMoney
 
-Personal (and family-shared) finance tracker — accounts, transactions,
-budgets, loans/EMIs, and an AI assistant for spending insights. Built on
-Next.js 16 (App Router), React 19, Supabase (Auth + Postgres + RLS), and
-Drizzle ORM.
+**Other apps record your money. PaalMoney protects your month.**
+
+A cash-flow guardian for salaried households in India who carry EMIs, card
+payments and bills. The home screen answers four questions and nothing else:
+what is safe to spend today, what leaves the account next, how low the balance
+gets before salary, and the one thing to do about it. Built on Next.js 16
+(App Router), React 19, Supabase (Auth + Postgres + RLS), and Drizzle ORM.
+
+Not a generic expense tracker, not business accounting, no loan pushing, no
+specific investment advice, no data sale. Subscription-funded, so the user is
+the customer.
 
 See [`docs/PRD.md`](docs/PRD.md) for product scope and
 [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) for the REST API contract.
+
+## What it does that a tracker does not
+
+- **Safe to spend today.** Not the balance, and not budget-left. The leftover
+  after every committed debit until salary, spread across the days that remain,
+  floored at zero. Computed in integer paise, never a float.
+- **Bounce risk at T-3 and T-1.** A named debit, a named day, and the exact
+  amount to move. The daily cron writes one alert per debit and deduplicates on
+  the debit itself, so a rent that stays at risk alerts once a day and not once
+  a run.
+- **Daily balance forecast to the next salary.** Every point carries a
+  confidence: `certain` when the debits are scheduled rows, `estimated` once a
+  daily spend allowance is assumed. The UI is not allowed to present the second
+  as the first.
+- **Obligation calendar.** EMI, card, rent, bill, SIP and insurance in one
+  month, from the recurring rows and loans already stored.
+- **Debt plan.** Amortisation to the paisa, avalanche and snowball payoff order,
+  and a prepay simulator that reports what an extra payment saves and what
+  return it is equivalent to. It states the arithmetic and stops; the choice is
+  the user's.
+- **Weekly verdict in English or Tamil.** The ledger computes the facts first,
+  the model only writes the sentences, and every number in its output is
+  checked against the facts it was given. An invented number falls back to text
+  written from the ledger, and the row records which path ran.
+- **Subscription leak audit.** Repeating, stable-amount charges that look unused,
+  with a confidence and a reason. Rent, insurance and EMIs are never flagged.
+- **Statement import.** CSV and PDF, with a preview that shows the column
+  mapping, the totals, the duplicate count and every line it could not read,
+  before anything is written. Undo reverses the balances, not just the rows.
+
+## What it does not do yet, and this is the honest limit
+
+The guardian can only warn about money it can see. Today that is what the user typed
+or imported: a statement upload, a voice entry, a recurring row. It is not a live feed.
+
+So the sequence is real and worth stating plainly: **PaalMoney plans your month from
+what you tell it.** If somebody spends 8,000 over UPI and does not record it, the
+forecast is wrong and the app will say the month is clear when it is not. That is a
+false negative, and in this product a false negative is worse than silence, because it
+moves the blame onto the app that was supposed to be watching.
+
+The three routes to live data, and where each one stands:
+
+| Route | Status |
+|---|---|
+| Account Aggregator | Not built. Needs an RBI/SEBI/IRDAI/PFRDA-regulated partner; Paalstack is none of those. P2. |
+| On-device Android SMS parsing | Not built. The only way to get live UPI data without a regulated partner. Android only, and Play Store policy is the real obstacle. |
+| Statement import | Built, and the current answer. A chore, not a feed. |
+
+Until one of the first two lands, the honest claim is "plans your month", not "watches
+your account". Do not upgrade that sentence in copy without upgrading the code.
+
+Delivery is also narrower than the alerts deserve. Bounce-risk alerts are written to
+the in-app notification table and are visible in the app; there is no push sender, no
+WhatsApp provider and no email alert wired up. `push_subscriptions` exists and has no
+sender behind it. The daily cron produces the alerts; nothing pushes them to a phone.
 
 ## Tech stack
 
@@ -57,6 +120,7 @@ pnpm dev              # dev server (Turbopack)
 pnpm build             # production build
 pnpm analyze           # production build with the bundle analyzer opened
 pnpm start             # run the production build locally
+pnpm verify:cashflow <email-or-id>   # print the real forecast for one user from the DB
 
 pnpm lint              # ESLint
 pnpm format            # Prettier (write)
@@ -163,7 +227,7 @@ API, which runs as `postgres`:
 
 ```bash
 REF=xdthtzywuaaazlfvoqfe
-TOKEN="$(cat ~/paalstack-finance-supabase-access-token.txt)"
+TOKEN="$(cat ~/paalmoney-supabase-access-token.txt)"
 
 curl -s -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \\
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \\

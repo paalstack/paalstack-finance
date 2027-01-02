@@ -109,7 +109,7 @@ export const openRazorpayCheckout = async (
     const checkout = new RazorpayCheckout({
       key: handoff.keyId,
       subscription_id: handoff.providerSubscriptionId,
-      name: 'Paalstack Finance',
+      name: 'PaalMoney',
       description: `${planLabel} plan`,
       prefill: {
         name: handoff.prefill.name,

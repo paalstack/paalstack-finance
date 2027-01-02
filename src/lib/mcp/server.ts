@@ -131,7 +131,7 @@ const register = (
 /** A server carrying the tools this identity may use, bound to one user. */
 export const createFinanceMcpServer = (identity: McpServerIdentity): McpServer => {
   const server = new McpServer({
-    name: 'paalstack-finance',
+    name: 'paalmoney',
     version: '0.3.0',
   });
 

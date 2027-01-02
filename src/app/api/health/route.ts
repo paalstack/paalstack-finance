@@ -3,7 +3,7 @@ import { apiSuccess } from '@/lib/api';
 export const GET = () => {
   return apiSuccess({
     status: 'ok',
-    service: 'paalstack-finance',
+    service: 'paalmoney',
     timestamp: new Date().toISOString(),
   });
 };
