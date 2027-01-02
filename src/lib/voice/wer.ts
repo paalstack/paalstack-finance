@@ -1,3 +1,4 @@
+import { spokenNumbers } from './amount-check';
 import { romanize } from './transliterate';
 
 /**
@@ -121,7 +122,26 @@ export const numberSurvives = (reference: string, hypothesis: string): boolean =
   const ref = digits(reference);
   if (ref.length === 0) return true;
   const hyp = digits(hypothesis);
-  return ref.every((value) => hyp.includes(value));
+
+  /**
+   * A recogniser that writes amounts as words has not lost them.
+   *
+   * This compared digit strings only, which quietly penalises exactly the
+   * model that handles Indian numbers best. IndicConformer returns
+   * "இரநூத்தம்பது" for 250 where Whisper returns "250", and every one of those
+   * scored as a lost number: 10/19 on the Tamil batch against a true 15/19.
+   *
+   * The lexicon in `amount-check.ts` already knows those words, because the
+   * guard needs them to verify an amount. Reusing it here means the metric and
+   * the guard agree on what "the number survived" means.
+   */
+  const spoken = spokenNumbers(hypothesis).map((entry) => entry.value);
+  const TOLERANCE = 0.01;
+
+  return ref.every(
+    (value) =>
+      hyp.includes(value) || spoken.some((heard) => Math.abs(heard - Number(value)) <= TOLERANCE)
+  );
 };
 
 /**

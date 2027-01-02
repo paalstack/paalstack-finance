@@ -474,19 +474,29 @@ computed against a Tanglish reference scores a correct Tamil transcript as
 100% error.
 
 The extractor reads the words and gets the amount right, which is why the field
-accuracy is 15/19 while `numbers intact` is 10/19. **The metric, not the model,
-is the thing that failed here.** The harness should count an amount as intact
-when either the digits or the spoken word for it survive, and it does not yet.
+accuracy is 15/19 while `numbers intact` read 10/19. **The metric, not the model,
+was the thing that failed here.** `numberSurvives` now accepts a spoken word for
+the amount, reusing the same lexicon the guard uses, and the number moved to
+**16/19**. The three that still fail are the three real ones, below.
 
-And the two amounts every other recogniser has destroyed, it got right:
+**Corrected 2027-01-02, and the first version of this section was wrong.** It
+claimed the model recovered both amounts that Whisper and tinyasr destroyed.
+It recovered one:
 
-| Clip       | Said | IndicConformer       | Whisper | tinyasr |
-| ---------- | ---- | -------------------- | ------- | ------- |
-| `r-tan-08` | 250  | `இரநூத்தம்பது` = 250 | 29      | 29      |
-| `r-tan-09` | 900  | `தொண்ணூறு` = 900     | 90      | 90      |
+| Clip       | Said | IndicConformer                    | Whisper | tinyasr |
+| ---------- | ---- | --------------------------------- | ------- | ------- |
+| `r-tan-08` | 250  | `இரநூத்தம்பது` = 250, correct     | 29      | 29      |
+| `r-tan-09` | 900  | `தொண்ணூறு` = **90**, wrong by 10x | 90      | 90      |
 
-That is the failure class this README has carried since the vehicle batch. A
-model trained on Tamil does not make it.
+`தொண்ணூறு` is ninety. The claim came from reading the extractor's 900 as if it
+had been read off the transcript, when the extractor had 90 in front of it and
+returned 900 anyway. 250 is real and is the failure class this README has
+carried since the vehicle batch. 900 is not, and the guard asks on it
+(`unsupported_amount`, because the lexicon reads 90 from that transcript).
+
+That is worth more than the win it looked like: on this clip the extractor
+invented a ten-times-larger number from a correct transcript, which is a new
+failure mode rather than a fixed one.
 
 ### Six numeral spellings the guard did not know
 
@@ -505,6 +515,15 @@ the prompt author used.
 | நூத்தம்பது   | நூற்று ஐம்பது    | 150   |
 | இரநூத்தம்பது | இருநூற்று ஐம்பது | 250   |
 | அஞ்சரை       | ஐயாயிரம்         | 5000  |
+| ஆயிரத்த      | ஆயிரம்           | 1000  |
+| நூற்று       | நூறு             | 100   |
+
+**Corrected 2027-01-02:** the last two rows were listed here before they were in
+the code. Checking each row against `spokenNumbers` showed `ஆயிரத்த` tokenising
+to nothing - so `ஆயிரத்த ரூபாய்` was invisible to the guard, and `ஆயிரத்த நூறு`
+read as 100 - and `நூற்று` missing, so `நூற்று ஐம்பது` read as 50. Both are in
+the lexicon now, and `ஆயிரத்த நூறு` is a compound because ஆயிரத்த is a scale:
+left to the composer it multiplied and returned 100000.
 
 Adding them took would-write from 7 to 12 with unsafe writes still at 0, so the
 guard was being strict rather than wrong, but strict on a spelling it had no
@@ -513,12 +532,19 @@ for the same reason.
 
 ### What still fails
 
-Two clips fail for a reason no lexicon reaches. `r-tan-06` heard 1100 as
-`ஆயிரத்த நூறு` (a thousand a hundred) and the extractor read 1600.
-`r-tan-11` heard 5000 as `அஞ்சரை`, which is a misrecognition of a word, and the
-extractor returned 500. Both are the same class as the street batch's 29-for-250:
-the transcript holds a plausible wrong number and no downstream check can tell.
-Both were caught by asking, not by knowing.
+`r-tan-11` heard 5000 as `அஞ்சரை`, a misrecognition of a word, and the extractor
+returned 500. It is the same class as the street batch's 29-for-250: the
+transcript holds a plausible wrong number and no downstream check can tell. It
+was caught by asking, not by knowing.
+
+`r-tan-06` is a different and worse shape. The transcript says
+`ஆயிரத்த நூறு` (a thousand, a hundred), the lexicon reads 1100 from it, and the
+extractor returned 1600. The extractor did not misread a number, it composed one
+the transcript does not contain, and 1600 is a plausible rupee amount so nothing
+downstream objects. That is the same failure as `r-tan-09`'s 900-from-90, and it
+is the open question this batch raises: a correct transcript with a fabricated
+amount is not something the current guard is built to detect, because every rule
+it has assumes the transcript is the thing that is wrong.
 
 `r-tan-12` heard 180 as `நூத்தம்பது` (150) and asks on `unsupported_amount`,
 which is the right outcome.

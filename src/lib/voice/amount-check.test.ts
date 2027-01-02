@@ -348,4 +348,30 @@ describe('Tamil numeral spellings a real recogniser returns', () => {
     // "one thousand five hundred" must stay 1500 and not become 1100.
     expect(spokenNumbers('ஆயிரத்து ஐநூறு ரூபாய்').map((n) => n.value)).toContain(1500);
   });
+
+  /**
+   * The inflected forms, which the README listed as handled while the lexicon did
+   * not have them. Found by checking the claim against the code.
+   *
+   * `ஆயிரத்த` is the form that appears in compounds and before a noun; the
+   * citation form `ஆயிரம்` was the only one present, so `ஆயிரத்த ரூபாய்`
+   * tokenised to nothing and a plain thousand became invisible to the guard.
+   */
+  it('reads the bare inflected form of 1000', () => {
+    expect(spokenNumbers('ஆயிரத்த ரூபாய் கொடுத்தேன்').map((n) => n.value)).toContain(1000);
+  });
+
+  it('reads the inflected compound form of 100', () => {
+    expect(spokenNumbers('நூற்று ஐம்பது ரூபாய்').map((n) => n.value)).toContain(150);
+  });
+
+  it('reads "a thousand, a hundred" as 1100 and not as 100000', () => {
+    /**
+     * r-tan-06. ஆயிரத்த is a scale, and the composer multiplies a scale by the
+     * number after it, so this composed to 100000 - worse than the 100 it read as
+     * before, and both are wrong. It is a compound phrase, handled as one.
+     */
+    expect(spokenNumbers('ஆயிரத்த நூறு ரூபாய்').map((n) => n.value)).toContain(1100);
+    expect(spokenNumbers('ஆயிரத்த நூறு ரூபாய்').map((n) => n.value)).not.toContain(100_000);
+  });
 });

@@ -68,7 +68,12 @@ const SCALES: { words: string[]; value: number }[] = [
     // a single-letter scale matched the "k" inside "tickets" and composed a
     // phantom 1000. A one-letter scale is only ever valid immediately after
     // digits, which DIGIT_SCALES handles with a real pattern.
-    words: ['thousand', 'ஆயிரம்', 'ஆயிரத்து', 'ஆயிரத்து', 'हज़ार', 'हजार', 'వేల', 'వెయ్యి', 'వేయి'],
+    /**
+     * `ஆயிரத்து` was listed twice, which is harmless but hid that the bare
+     * inflected `ஆயிரத்த` was missing: `ஆயிரத்த ரூபாய்` (a thousand rupees)
+     * tokenised to nothing, so a plain amount became invisible to the guard.
+     */
+    words: ['thousand', 'ஆயிரம்', 'ஆயிரத்து', 'ஆயிரத்த', 'हज़ार', 'हजार', 'వేల', 'వెయ్యి', 'వేయి'],
     value: 1_000,
   },
   {
@@ -168,6 +173,21 @@ const UNITS: { words: string[]; value: number }[] = [
   { words: ['ஐநூறு'], value: 500 },
   { words: ['எட்நூறு'], value: 800 },
   { words: ['இரநூறு'], value: 200 },
+  /**
+   * The inflected forms, which is what a transcript actually contains.
+   *
+   * `ஆயிரம்` is the citation form; `ஆயிரத்த` is the one that appears in
+   * compounds, and it was missing. So `ஆயிரத்த நூறு` (a thousand, a hundred) read
+   * as just 100 - the composer saw only நூறு and dropped the thousand entirely,
+   * a ten-times under-read that no downstream check can detect because 100 is a
+   * perfectly plausible amount. Same for `நூற்று`, the compound form of நூறு:
+   * `நூற்று ஐம்பது` is 150 and was reading as 50.
+   *
+   * Both are the README's own examples, which listed them as handled while the
+   * lexicon did not have them. Found by checking the claim against the code
+   * rather than trusting the table.
+   */
+  { words: ['நூற்று'], value: 100 },
   { words: ['அறுபது'], value: 60 },
   { words: ['தொண்ணூறு'], value: 90 },
   { words: ['நூத்தம்பது'], value: 150 },
@@ -196,6 +216,17 @@ const COMPOUNDS: { words: string[]; value: number }[] = [
   { words: ['లక్షన్నర', 'లక్షందర'], value: 150_000 },
   // Tamil "one thousand five hundred", read as one phrase.
   { words: ['ஆயிரத்து ஐந்நூறு'], value: 1_500 },
+  /**
+   * "A thousand, a hundred" - 1100, spoken as two scale words.
+   *
+   * A compound rather than two lexicon entries, because ஆயிரத்த is a scale and
+   * the composer multiplies a scale by whatever number follows it, so
+   * `ஆயிரத்த நூறு` composed to 100000. This is r-tan-06, where the transcript
+   * said 1100 and the extractor returned 1600; the lexicon's own reading of the
+   * transcript was 100 until this existed, so the guard could not have flagged
+   * the mismatch either way.
+   */
+  { words: ['ஆயிரத்த நூறு'], value: 1_100 },
   // Roman Tanglish forms from the pack.
   { words: ['innooru'], value: 200 },
   { words: ['ainooru'], value: 500 },
