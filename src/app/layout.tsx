@@ -16,8 +16,8 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: {
-    template: '%s | Paalstack Finance',
-    default: 'Paalstack Finance',
+    template: '%s | PaalMoney',
+    default: 'PaalMoney',
   },
   description:
     'Personal finance tracker — manage accounts, track expenses, set budgets, and get AI insights.',
@@ -27,13 +27,13 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    title: 'Paalstack Finance',
+    title: 'PaalMoney',
     description: 'Personal finance tracker with AI insights',
-    siteName: 'Paalstack Finance',
+    siteName: 'PaalMoney',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Paalstack Finance',
+    title: 'PaalMoney',
     description: 'Personal finance tracker with AI insights',
   },
   robots: {

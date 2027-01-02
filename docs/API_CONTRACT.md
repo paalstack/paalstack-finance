@@ -1,4 +1,4 @@
-# Paalstack Finance — API Contract
+# PaalMoney — API Contract
 
 |               |                                                           |
 | ------------- | --------------------------------------------------------- |
@@ -276,7 +276,7 @@ No auth required.
   "success": true,
   "data": {
     "status": "ok",
-    "service": "paalstack-finance",
+    "service": "paalmoney",
     "timestamp": "2026-07-09T05:40:00.000Z"
   }
 }

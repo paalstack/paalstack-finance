@@ -10,9 +10,7 @@ const AuthLayout = ({ children }: AuthLayoutProps) => {
     <Center className="from-background to-muted/30 min-h-screen bg-gradient-to-br px-4 py-12">
       <Box className="w-full max-w-sm">
         <Box className="mb-8 text-center">
-          <TypographyH1 className="text-2xl font-bold tracking-tight">
-            Paalstack Finance
-          </TypographyH1>
+          <TypographyH1 className="text-2xl font-bold tracking-tight">PaalMoney</TypographyH1>
           <TypographyMuted className="mt-1 text-sm">Take control of your money</TypographyMuted>
         </Box>
         {children}

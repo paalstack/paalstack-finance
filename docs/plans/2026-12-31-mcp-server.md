@@ -1,6 +1,6 @@
 <!-- /autoplan restore point: "/home/paalstack/workspace/paalstack/dev/finance/.gstack/tmp/autoplan/main-autoplan-restore-20261231-101304.md" -->
 
-# MCP server for paalstack-finance
+# MCP server for paalmoney
 
 ## Implementation plan
 

@@ -30,7 +30,7 @@ export const env = createEnv({
     // Email delivery via Resend — optional. lib/email degrades gracefully when
     // unset: invite creation still succeeds and returns a shareable accept link.
     RESEND_API_KEY: z.string().min(1).optional(),
-    RESEND_FROM_EMAIL: z.string().min(1).default('Paalstack Finance <onboarding@paalstack.com>'),
+    RESEND_FROM_EMAIL: z.string().min(1).default('PaalMoney <onboarding@paalstack.com>'),
 
     // Shared secret for the scheduled endpoints. Vercel sends it as a bearer
     // token when the invocation comes from a cron; anything else is rejected.
@@ -79,7 +79,7 @@ export const env = createEnv({
 
   client: {
     NEXT_PUBLIC_APP_URL: z.url().default('http://localhost:3000'),
-    NEXT_PUBLIC_APP_NAME: z.string().min(1).default('Paalstack Finance'),
+    NEXT_PUBLIC_APP_NAME: z.string().min(1).default('PaalMoney'),
     NEXT_PUBLIC_DEBUG_MODE: z
       .string()
       .transform((val) => val === 'true')

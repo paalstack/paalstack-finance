@@ -1,7 +1,7 @@
 {
-  "name": "paalstack-finance",
+  "name": "paalmoney",
   "version": "0.1.0",
-  "description": "Paalstack Finance \u2014 personal expense tracking, income management, budgets, and AI insights built on Next.js 16, React 19, Supabase, and Drizzle ORM.",
+  "description": "PaalMoney — personal expense tracking, income management, budgets, and AI insights built on Next.js 16, React 19, Supabase, and Drizzle ORM.",
   "type": "module",
   "private": true,
   "scripts": {
@@ -40,7 +40,8 @@
     "voice:asr-eval": "tsx --env-file-if-exists=.env.local scripts/voice-asr-eval.ts",
     "voice:script": "python3 scripts/voice-script.py",
     "verify:recurring": "tsx --env-file-if-exists=.env.local scripts/verify-recurring-post.ts",
-    "billing:check-plans": "tsx --env-file=.env.local scripts/check-billing-plans.ts"
+    "billing:check-plans": "tsx --env-file=.env.local scripts/check-billing-plans.ts",
+    "verify:cashflow": "tsx --env-file-if-exists=.env.local scripts/verify-cashflow.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.8",
@@ -61,6 +62,7 @@
     "drizzle-orm": "^0.44.2",
     "next": "^16.5.3",
     "nextjs-toploader": "^3.9.17",
+    "papaparse": "^5.7.2",
     "postgres": "^3.4.7",
     "posthog-js": "^1.398.3",
     "posthog-node": "^5.40.0",
@@ -72,6 +74,7 @@
     "recharts": "^3.9.2",
     "resend": "^6.17.1",
     "tailwind-merge": "^3.3.1",
+    "unpdf": "^3.1.1",
     "zod": "^4.4.3",
     "zustand": "^5.0.9"
   },
@@ -91,6 +94,7 @@
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/node": "^25.0.3",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@typescript-eslint/eslint-plugin": "^8.20.0",

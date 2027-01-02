@@ -1,9 +1,9 @@
-# Paalstack Finance: Product Requirements Document
+# PaalMoney: Product Requirements Document
 
 |                  |                                                                                        |
 | ---------------- | -------------------------------------------------------------------------------------- |
 | **Status**       | Draft v2.1                                                                             |
-| **Owner**        | Paalstack Finance team                                                                 |
+| **Owner**        | PaalMoney team                                                                 |
 | **Last updated** | 2026-12-31                                                                             |
 | **Supersedes**   | v1.0 (2026-07-09), a repo audit that described a web-only product without voice or MCP |
 
@@ -18,7 +18,7 @@
 
 ## 1. Overview
 
-Paalstack Finance is a voice-first personal and family money tracker. The intended
+PaalMoney is a voice-first personal and family money tracker. The intended
 use is that a person speaks a transaction in the language they actually use for
 money, Tamil or English or a mix of both, and it is recorded, categorised and
 queryable without typing. The web app is the first client, not the product.

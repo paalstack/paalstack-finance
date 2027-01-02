@@ -57,7 +57,7 @@ const unauthorized = (): Response =>
       status: 401,
       headers: {
         'content-type': 'application/json',
-        'www-authenticate': 'Bearer realm="paalstack-finance"',
+        'www-authenticate': 'Bearer realm="paalmoney"',
       },
     }
   );
