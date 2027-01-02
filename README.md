@@ -44,6 +44,33 @@ See [`docs/PRD.md`](docs/PRD.md) for product scope and
   mapping, the totals, the duplicate count and every line it could not read,
   before anything is written. Undo reverses the balances, not just the rows.
 
+## What it does not do yet, and this is the honest limit
+
+The guardian can only warn about money it can see. Today that is what the user typed
+or imported: a statement upload, a voice entry, a recurring row. It is not a live feed.
+
+So the sequence is real and worth stating plainly: **PaalMoney plans your month from
+what you tell it.** If somebody spends 8,000 over UPI and does not record it, the
+forecast is wrong and the app will say the month is clear when it is not. That is a
+false negative, and in this product a false negative is worse than silence, because it
+moves the blame onto the app that was supposed to be watching.
+
+The three routes to live data, and where each one stands:
+
+| Route | Status |
+|---|---|
+| Account Aggregator | Not built. Needs an RBI/SEBI/IRDAI/PFRDA-regulated partner; Paalstack is none of those. P2. |
+| On-device Android SMS parsing | Not built. The only way to get live UPI data without a regulated partner. Android only, and Play Store policy is the real obstacle. |
+| Statement import | Built, and the current answer. A chore, not a feed. |
+
+Until one of the first two lands, the honest claim is "plans your month", not "watches
+your account". Do not upgrade that sentence in copy without upgrading the code.
+
+Delivery is also narrower than the alerts deserve. Bounce-risk alerts are written to
+the in-app notification table and are visible in the app; there is no push sender, no
+WhatsApp provider and no email alert wired up. `push_subscriptions` exists and has no
+sender behind it. The daily cron produces the alerts; nothing pushes them to a phone.
+
 ## Tech stack
 
 | Layer         | Choice                                                                       |
