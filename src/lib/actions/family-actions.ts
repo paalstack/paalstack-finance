@@ -193,9 +193,23 @@ export const revokeFamilyInviteAction = async (
 
 // ── Resend invite ─────────────────────────────────────────────────────────────
 
+/**
+ * Extends a pending invite, and hands the link back so it can be shared by hand.
+ *
+ * `acceptUrl` is returned for the case the create form already advertises and then
+ * could not satisfy: it tells the inviter "share the link manually - email delivery
+ * is not configured" while the token existed only in the database and in the mail
+ * that was never sent. Without this the only way to deliver an invite on a
+ * deployment with no mailer was to ask the recipient to sign in and use the
+ * family invite *code*, which is a different mechanism with a different lifetime.
+ *
+ * Returning it on resend rather than adding a "reveal link" action of its own: a
+ * resend already means "I need to get this to them again", and it is the same
+ * authorisation check (owner or admin, pending invite, same family) either way.
+ */
 export const resendFamilyInviteAction = async (
   input: ResendFamilyInviteInput
-): Promise<ActionResult<{ emailSent: boolean }>> => {
+): Promise<ActionResult<{ emailSent: boolean; acceptUrl: string }>> => {
   const parsed = resendFamilyInviteSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
@@ -257,7 +271,7 @@ export const resendFamilyInviteAction = async (
     }
 
     revalidate();
-    return { success: true, data: { emailSent } };
+    return { success: true, data: { emailSent, acceptUrl: buildAcceptUrl(existing.token) } };
   } catch (error) {
     logger.error('[resendFamilyInviteAction]', { error });
     return { success: false, error: 'Failed to resend invite' };
