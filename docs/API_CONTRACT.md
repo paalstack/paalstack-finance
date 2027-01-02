@@ -1513,11 +1513,19 @@ anything else runs.
 
 ### 17.3 Schedule
 
-`0 * * * *` in `vercel.json`, hourly. Hourly rather than daily because
-`next_run_date` is a date: a daily job at a fixed hour would post an item due
-"today" up to 24 hours late depending on when the user created it. Hourly keeps
-the worst case at an hour, and the work is a single indexed query when nothing is
-due.
+`0 19 * * *` in `vercel.json`, which is 00:30 IST. Running just after the Indian
+day turns over means an item due "today" posts on the day it is due.
+
+Hourly was the first choice and Vercel rejected the deploy: the Hobby plan allows
+only daily cron jobs, and `0 * * * *` fails with "Hobby accounts are limited to
+daily cron jobs". So the schedule is daily, and the runner's catch-up is what
+makes that safe. A daily job plus a month of downtime still posts every owed
+period on the next run, bounded at 24 per schedule, rather than losing them.
+
+The consequence to know: a schedule created at 14:00 whose `next_run_date` is
+today will post at 00:30 the following morning, so up to a day late. A monthly
+bill due on the 5th is unaffected, because its date is already in the future when
+the job runs.
 
 ### 17.4 Known gaps
 
