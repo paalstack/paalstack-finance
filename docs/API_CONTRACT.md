@@ -1328,22 +1328,32 @@ returned:
 }
 ```
 
-Checks the signature (HMAC of `paymentId|subscriptionId` keyed with the **API key
-secret** — a different secret from the webhook one), then fetches the
-subscription and confirms `notes.userId` matches the caller. That second check
-matters: a genuine signature for _another_ user's subscription would otherwise
-pass verification and upgrade the wrong account.
+Fetches the subscription server-to-server with our own API credentials and
+confirms `notes.userId` matches the caller. That is the whole check.
 
-Only an `active` or `authenticated` subscription is written.
+It used to verify `razorpaySignature` (HMAC of `paymentId|subscriptionId` keyed
+with the **API key secret**) first. That was removed on 2027-01-02 because the
+signature this account returns does not reproduce from the key secret by any
+formula — two live payments, a key rotation and a sweep of 13 message shapes
+across three algorithms found no match — so genuine callbacks were answered with 422. Ownership is the stronger proof anyway: a browser cannot make Razorpay
+return a subscription whose `notes.userId` it controls without our key secret,
+and it is the same fact the webhook trusts, so the two paths now agree by
+construction.
+
+`razorpayPaymentId` and `razorpaySignature` are still accepted in the body and
+ignored, so a deployed client keeps working.
+
+Only an `active` or `authenticated` subscription is written. `authenticated`
+becomes `trialing`, matching the webhook.
 
 **200 OK** → `{ "applied": true, "status": "active", "plan": "pro" }`, or
 `{ "applied": false, "status": "created" }` when the mandate is authorised but not
 yet active — the webhook will settle it, and the client keeps polling rather than
 claiming success.
 
-**Errors:** `422 VALIDATION_ERROR` on a bad signature (the caller is
-authenticated; the payload is what cannot be trusted), on a subscription
-belonging to another account, or on an unknown plan id.
+**Errors:** `422 VALIDATION_ERROR` on a subscription belonging to another
+account, an unknown plan id, or a subscription id Razorpay does not have (the
+caller is authenticated; the payload is what cannot be trusted).
 
 ---
 

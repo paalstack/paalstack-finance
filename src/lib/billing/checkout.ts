@@ -35,7 +35,8 @@ export type CheckoutHandoff = {
  *   2. open Razorpay Checkout in the browser with that subscription id, where the
  *      customer authorises the mandate,
  *   3. Checkout hands back `razorpay_payment_id` / `razorpay_subscription_id` /
- *      `razorpay_signature`, which `verifyCheckoutSignature` checks, and
+ *      `razorpay_signature`; the subscription id names what to fetch and the
+ *      server confirms ownership from `notes.userId` (see `checkout-confirm.ts`), and
  *   4. the webhook is what actually grants access.
  *
  * Step 3 exists because the browser needs an answer immediately, and step 4 exists

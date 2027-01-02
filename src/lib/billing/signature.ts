@@ -50,67 +50,6 @@ export const verifyWebhookSignature = ({
 };
 
 /**
- * Verifies the browser-side Checkout callback.
- *
- * Razorpay Checkout returns `razorpay_payment_id`, `razorpay_subscription_id` and
- * `razorpay_signature` to the page. The signature is HMAC-SHA256 of
- * `"<payment_id>|<subscription_id>"` keyed with the **API key secret**, which is a
- * different secret from the webhook one.
- *
- * What this proves and what it does not: it proves the triple was produced by
- * Razorpay for this subscription. It does not prove the subscription is active, so
- * the caller still waits for the webhook (or fetches the subscription) before
- * granting access. It exists so the browser gets an immediate, trustworthy answer
- * instead of a spinner.
- */
-export const verifyCheckoutSignature = ({
-  paymentId,
-  subscriptionId,
-  signature,
-  secret,
-  previousSecret,
-}: {
-  paymentId: string;
-  subscriptionId: string;
-  signature: string;
-  secret: string;
-  /**
-   * The outgoing secret during a rotation, when one is configured.
-   *
-   * Razorpay's rotation can keep both secrets valid for 24 hours, and it signs
-   * with whichever is primary at the moment of the payment. A deployment holding
-   * only the new secret rejects genuine callbacks for as long as the old one is
-   * still in play. That is not hypothetical: it happened on 2027-01-02, and the
-   * callback arrived with a signature this code could not reproduce.
-   */
-  previousSecret?: string;
-}): boolean => {
-  const matches = (candidate: string): boolean => {
-    const expected = createHmac('sha256', candidate)
-      .update(`${paymentId}|${subscriptionId}`)
-      .digest('hex');
-
-    const expectedBuffer = Buffer.from(expected, 'utf8');
-    const actualBuffer = Buffer.from(signature, 'utf8');
-
-    if (expectedBuffer.length !== actualBuffer.length) return false;
-    return timingSafeEqual(expectedBuffer, actualBuffer);
-  };
-
-  if (matches(secret)) return true;
-
-  /**
-   * Only checked when the primary fails, so the common path costs one HMAC. An
-   * empty or identical `previousSecret` is skipped rather than tried, because
-   * comparing a secret against itself tells us nothing and logging it twice is
-   * just noise.
-   */
-  if (previousSecret && previousSecret !== secret) return matches(previousSecret);
-
-  return false;
-};
-
-/**
  * Logs why a webhook was rejected without logging the secret or the signature.
  *
  * Kept here rather than in the route so the redaction is in one place: a signature

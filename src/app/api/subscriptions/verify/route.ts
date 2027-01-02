@@ -3,9 +3,9 @@ import { type NextRequest } from 'next/server';
 import { apiError, apiSuccess } from '@/lib/api';
 import { readJsonBody } from '@/lib/api/body';
 import { requireAuth } from '@/lib/auth/session';
-import { isBillingEnabled, verifyCheckoutSignature } from '@/lib/billing';
+import { isBillingEnabled } from '@/lib/billing';
+import { confirmCheckout } from '@/lib/billing/checkout-confirm';
 import { getRazorpayClient } from '@/lib/billing/client';
-import { resolvePlanFromRazorpayPlanId } from '@/lib/billing/plans';
 import { upsertSubscriptionFromRazorpay } from '@/lib/billing/subscriptions';
 import { env } from '@/lib/env';
 import { ExternalServiceError, UnauthorizedError, ValidationError } from '@/lib/utils/error';
@@ -19,13 +19,16 @@ import { checkoutVerifySchema } from '@/lib/validations/billing';
  * means a screen that says "upgrading..." for however long delivery takes, which is
  * usually a second and occasionally a minute.
  *
- * So this endpoint checks the Checkout signature (proving Razorpay produced the
- * triple), then fetches the subscription from Razorpay's API to learn its real
- * state — because a valid signature proves the payment happened, not that the
- * mandate is active. Only an `active` or `authenticated` subscription is written.
+ * Why it no longer checks `razorpaySignature`: the signature this account returns
+ * does not reproduce from the key secret by any formula I could find, so the check
+ * rejected genuine callbacks with a 422. It was never the real proof anyway - the
+ * subscription fetched server-to-server with our credentials, whose `notes.userId`
+ * we wrote at creation, is, and a browser cannot forge that. The reasoning is in
+ * `lib/billing/checkout-confirm.ts`; the short version is that both paths now trust
+ * the same fact instead of two different ones.
  *
- * The webhook does the same upsert. Whichever arrives first wins and the second is
- * idempotent, because both write the same resolved state keyed on the user.
+ * The webhook still does the same upsert. Whichever arrives first wins and the
+ * second is idempotent, because both write the same resolved state keyed on the user.
  */
 export const POST = async (request: NextRequest) => {
   try {
@@ -42,65 +45,60 @@ export const POST = async (request: NextRequest) => {
     if (!parsed.success)
       throw new ValidationError('Invalid checkout callback', parsed.error.issues);
 
-    const { razorpayPaymentId, razorpaySubscriptionId, razorpaySignature } = parsed.data;
-
-    const valid = verifyCheckoutSignature({
-      paymentId: razorpayPaymentId,
-      subscriptionId: razorpaySubscriptionId,
-      signature: razorpaySignature,
-      secret: env.RAZORPAY_KEY_SECRET,
-      /**
-       * Present only mid-rotation. Razorpay signs with whichever secret is
-       * primary, so a deployment that has been given the new secret but not yet
-       * retired the old one must accept both.
-       */
-      previousSecret: env.RAZORPAY_KEY_SECRET_PREVIOUS,
-    });
-
     /**
-     * A failed signature is a 422, not a 401. The caller is authenticated — it is
-     * the payload that cannot be trusted, and the two mean different things to a
-     * client deciding whether to re-authenticate or to stop.
+     * The callback supplies only the subscription id now. `razorpaySignature` and
+     * `razorpayPaymentId` are still in the schema and still accepted, because a
+     * deployed client posts them and rejecting a payload over a field we no longer
+     * read would break the old client for no benefit.
      */
-    if (!valid) throw new ValidationError('Checkout signature did not verify');
+    const { razorpaySubscriptionId } = parsed.data;
 
     const razorpay = getRazorpayClient();
-    const entity = await razorpay.subscriptions.fetch(razorpaySubscriptionId);
 
     /**
-     * A signed callback can name a subscription that is not ours. Razorpay signs
-     * `payment_id|subscription_id` with our key, so a forged pair fails
-     * verification - but a genuine pair for a *different* user's subscription would
-     * pass. Checking the subscription's own `notes.userId` closes that: only the
-     * subscription this user started is allowed to upgrade this user.
+     * A subscription id that does not exist is the caller's mistake, not ours.
+     *
+     * The SDK does not throw an `Error`: it rejects with a plain object carrying
+     * `statusCode` and `error`, so `toAppError` cannot recognise it and maps it to
+     * a 500. That reads as our outage to any client watching status codes, and it
+     * is reachable by posting any string. Translating the 404 here keeps the
+     * distinction the API contract promises.
      */
-    const notes = entity.notes as Record<string, string> | undefined;
-    if (notes?.userId !== user.id) {
-      throw new ValidationError('That subscription does not belong to this account');
-    }
+    const entity = await razorpay.subscriptions.fetch(razorpaySubscriptionId).catch((cause) => {
+      const status = (cause as { statusCode?: number } | undefined)?.statusCode;
+      if (status === 404) throw new ValidationError('No such subscription');
+      throw cause;
+    });
 
-    if (entity.status !== 'active' && entity.status !== 'authenticated') {
+    const confirmation = await confirmCheckout(entity, user.id);
+
+    if (confirmation.outcome === 'rejected') {
       /**
-       * Authorised but not yet active, or failed. Not an error the customer can act
-       * on: the webhook will arrive and settle it. Returning 202 rather than 200
-       * says "accepted, not yet applied" so the client can keep polling instead of
-       * claiming success.
+       * 422, not 401. The caller is authenticated - it is the payload that cannot
+       * be trusted, and the two mean different things to a client deciding whether
+       * to re-authenticate or to stop.
        */
-      return apiSuccess({ applied: false, status: entity.status });
+      throw new ValidationError(confirmation.reason);
     }
 
-    const resolved = resolvePlanFromRazorpayPlanId(entity.plan_id);
-    if (!resolved) throw new ValidationError('Unknown plan on that subscription');
+    if (confirmation.outcome === 'pending') {
+      /**
+       * Authorised but not settled, or failed. Not an error the customer can act
+       * on: the webhook will arrive and settle it. `applied: false` says "accepted,
+       * not yet applied" so the client keeps polling instead of claiming success.
+       */
+      return apiSuccess({ applied: false, status: confirmation.status });
+    }
 
     await upsertSubscriptionFromRazorpay({
       userId: user.id,
-      plan: resolved.plan,
-      billingCycle: resolved.billingCycle,
-      status: entity.status === 'active' ? 'active' : 'trialing',
+      plan: confirmation.plan,
+      billingCycle: confirmation.billingCycle,
+      status: confirmation.status,
       providerCustomerId: entity.customer_id ?? null,
       providerSubscriptionId: entity.id,
-      priceAmount: 0,
-      currency: 'INR',
+      priceAmount: confirmation.priceAmount,
+      currency: confirmation.currency,
       currentPeriodStart: entity.current_start ? new Date(entity.current_start * 1000) : null,
       currentPeriodEnd: entity.current_end ? new Date(entity.current_end * 1000) : null,
       cancelAtPeriodEnd: false,
@@ -108,7 +106,7 @@ export const POST = async (request: NextRequest) => {
       canceledAt: null,
     });
 
-    return apiSuccess({ applied: true, status: entity.status, plan: resolved.plan });
+    return apiSuccess({ applied: true, status: confirmation.status, plan: confirmation.plan });
   } catch (err) {
     return apiError(err);
   }

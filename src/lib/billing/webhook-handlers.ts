@@ -26,12 +26,23 @@ export type RazorpaySubscriptionEntity = {
   id: string;
   plan_id: string;
   status: string;
-  current_start: number | null;
-  current_end: number | null;
-  ended_at: number | null;
-  start_at: number | null;
+  /**
+   * Optional as well as nullable. The SDK omits these on a freshly created
+   * subscription rather than sending null, so `number | null` was a lie that
+   * happened to work because the webhook payload is parsed from JSON where the
+   * field is absent-but-defined. The route passes the SDK object directly.
+   */
+  current_start?: number | null;
+  current_end?: number | null;
+  ended_at?: number | null;
+  start_at?: number | null;
   quantity?: number;
-  notes?: Record<string, string> | unknown[];
+  /**
+   * Razorpay sends an object here from the webhook but the SDK types it as
+   * `IMap<string | number>`, and an empty value arrives as `[]` rather than `{}`.
+   * All three shapes have to be survivable, which is why every reader checks.
+   */
+  notes?: Record<string, string | number | null> | unknown[];
   customer_id?: string | null;
 };
 
@@ -153,7 +164,7 @@ const buildSnapshot = async (
      */
     cancelAtPeriodEnd:
       status === 'cancelled' &&
-      entity.current_end !== null &&
+      typeof entity.current_end === 'number' &&
       entity.current_end * 1000 > Date.now(),
     trialEndsAt: null,
     canceledAt: status === 'cancelled' ? fromUnix(entity.ended_at) : null,
