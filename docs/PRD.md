@@ -88,24 +88,24 @@ The specific failures this product targets:
 
 Verified against the code on 2026-12-31.
 
-| Area                                                      | Status                                   | Evidence                                                                                                                                       |
-| --------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth: signup, login, reset, signout, email callback       | Implemented                              | `src/lib/actions/auth-actions.ts`, `src/app/(auth)/**`, `src/app/auth/callback/route.ts`                                                       |
-| Session refresh and route protection                      | Implemented                              | `src/proxy.ts`, `src/lib/supabase/middleware.ts`                                                                                               |
-| DB schema, RLS, migrations                                | Implemented, applied to production       | `src/lib/db/schema/**` (19 files), `src/lib/db/migrations/**` (21 files, `0000` to `0020`); production ledger matches by hash since 2027-01-02 |
-| Write path: ownership, family scope, balance, idempotency | Implemented                              | `src/lib/actions/_shared/ownership.ts`, `src/lib/actions/_shared/balance.ts`, `src/lib/actions/_shared/idempotency.ts`                         |
-| REST API                                                  | Implemented                              | 37 route files under `src/app/api/**`, contract in `docs/API_CONTRACT.md`                                                                      |
-| Bearer-token auth for non-cookie clients                  | Implemented                              | `src/lib/api/auth.ts`, `src/lib/auth/request-scope.ts`                                                                                         |
-| Rate limiting                                             | Implemented, shared across instances     | `src/lib/api/rate-limit.ts`, `src/lib/ai/rate-limit.ts`, `src/lib/utils/rate-limit.ts`, `rate_limits` table (migration `0019`)                 |
-| Family create, join, roles                                | Implemented both browser-direct and REST | `src/features/family/**`, `src/app/api/families/**`                                                                                            |
-| Dashboard, reports, notifications reads                   | Implemented                              | `src/app/api/{dashboard,reports,notifications}/**`                                                                                             |
-| Voice extraction and write guard                          | Implemented, measured, wired             | `src/lib/voice/**`, `src/app/api/voice/**`, `src/features/voice/**`; results in `src/lib/voice/README.md`                                      |
-| AI assistant chat with tool calling                       | Implemented                              | `src/lib/ai/**`, `src/app/api/ai/**`                                                                                                           |
-| Subscriptions and billing                                 | Implemented (Stripe)                     | `src/lib/billing/**`, `src/app/api/subscriptions/**`                                                                                           |
-| MCP server                                                | Implemented, 7 tools                     | `src/app/api/mcp/route.ts`, `src/lib/mcp/**`, `@modelcontextprotocol/server` 2.6.0 in `package.json`; contract section 15                      |
-| Mobile app                                                | **Not built**                            | Single Next.js app, no monorepo or `apps/` directory                                                                                           |
-| Notification producers                                    | **Not built**                            | Routes read and mark read; nothing creates a notification outside the seed                                                                     |
-| Recurring auto-post                                       | Implemented                              | `src/lib/recurring/**`, `src/app/api/cron/recurring/route.ts`, hourly cron in `vercel.json`                                                    |
+| Area                                                      | Status                                   | Evidence                                                                                                                                         |
+| --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Auth: signup, login, reset, signout, email callback       | Implemented                              | `src/lib/actions/auth-actions.ts`, `src/app/(auth)/**`, `src/app/auth/callback/route.ts`                                                         |
+| Session refresh and route protection                      | Implemented                              | `src/proxy.ts`, `src/lib/supabase/middleware.ts`                                                                                                 |
+| DB schema, RLS, migrations                                | Implemented, applied to production       | `src/lib/db/schema/**` (19 files), `src/lib/db/migrations/**` (21 files, `0000` to `0020`); production ledger matches by hash since 2027-01-02   |
+| Write path: ownership, family scope, balance, idempotency | Implemented                              | `src/lib/actions/_shared/ownership.ts`, `src/lib/actions/_shared/balance.ts`, `src/lib/actions/_shared/idempotency.ts`                           |
+| REST API                                                  | Implemented                              | 41 route files under `src/app/api/**`, contract in `docs/API_CONTRACT.md`                                                                        |
+| Bearer-token auth for non-cookie clients                  | Implemented                              | `src/lib/api/auth.ts`, `src/lib/auth/request-scope.ts`                                                                                           |
+| Rate limiting                                             | Implemented, shared across instances     | `src/lib/api/rate-limit.ts`, `src/lib/ai/rate-limit.ts`, `src/lib/utils/rate-limit.ts`, `rate_limits` table (migration `0019`)                   |
+| Family create, join, roles                                | Implemented both browser-direct and REST | `src/features/family/**`, `src/app/api/families/**`                                                                                              |
+| Dashboard, reports, notifications reads                   | Implemented                              | `src/app/api/{dashboard,reports,notifications}/**`                                                                                               |
+| Voice extraction and write guard                          | Implemented, measured, wired             | `src/lib/voice/**`, `src/app/api/voice/**`, `src/features/voice/**`; results in `src/lib/voice/README.md`                                        |
+| AI assistant chat with tool calling                       | Implemented                              | `src/lib/ai/**`, `src/app/api/ai/**`                                                                                                             |
+| Subscriptions and billing                                 | Implemented (Razorpay)                   | `src/lib/billing/**`, `src/app/api/subscriptions/**`, `src/features/billing/**`                                                                  |
+| MCP server                                                | Implemented, 7 tools                     | `src/app/api/mcp/route.ts`, `src/lib/mcp/**`, `@modelcontextprotocol/server` 2.6.0 in `package.json`; contract section 15                        |
+| Mobile app                                                | **Not built**                            | Single Next.js app, no monorepo or `apps/` directory                                                                                             |
+| Notification producers                                    | Partial                                  | `emi_reminder` from the remind-only recurring path (`src/lib/recurring/post-due.ts`); `budget_alert`, `loan_due`, `low_balance` have no producer |
+| Recurring auto-post                                       | Implemented                              | `src/lib/recurring/post-due.ts`, `src/app/api/cron/recurring/route.ts`, daily cron in `vercel.json` (Hobby rejects hourly)                       |
 
 ### 2.1 Resolved defects from v1.0
 
@@ -210,6 +210,37 @@ Three things to keep from this:
 
 ---
 
+### 2.4 The SQL tests had never run in CI
+
+Found on 2027-01-02 while checking what was left after the defect work.
+
+43 tests need a real Postgres and skip without one: the rate limiter (which is a
+table with an atomic upsert), the cursor suites (which walk real rows two at a
+time), `budgetProgress`, and the two integration suites that replay the original
+cross-tenant balance exploit against the real mutation SQL.
+
+CI had no database, so all 43 skipped on every run. The job was green. The suite
+that proves the limiter cannot admit four calls against a ceiling of three had
+never executed in CI, and the file's own comment claimed "CI sets it" for as long
+as the suite existed.
+
+Two things made it invisible, and both are worth keeping:
+
+- **A skipped test exits 0.** `passWithNoTests` is on, and a skip is not a
+  failure, so nothing distinguished "43 tests passed" from "43 tests did not run".
+  The CI job now asserts the skip count is zero rather than trusting the exit code.
+- **Two variables, one gap.** The limiter and cursor suites read
+  `RATE_LIMIT_TEST_DATABASE_URL`; the integration tests read `TEST_DATABASE_URL`.
+  Setting one would have moved the gap, not closed it.
+
+The job now starts a `postgres:16` service, runs `scripts/ci-db-bootstrap.sql` to
+add the `authenticated` role and `auth.uid()` that every RLS policy needs, applies
+the real migration chain, and fails if any SQL suite skips. Migrating rather than
+loading a dump means a migration that cannot apply fails in CI instead of at
+deploy.
+
+---
+
 ## 3. Functional Requirements
 
 Field-level shapes live in `docs/API_CONTRACT.md`. This section covers behaviour.
@@ -304,15 +335,25 @@ other`, with name, currency, colour, icon and opening balance.
 - Progress is the sum of completed expenses in the category within the current
   period window, against the budget amount.
 - Budgets may be family-scoped, so all members' spending counts toward one budget.
-- **Planned:** the `budget_alert` notification when spending crosses the
-  threshold. The read endpoints exist; nothing produces the alert yet.
+- A `budget_alert` notification fires when spending reaches the limit, from the
+  daily cron (`src/lib/notifications/producers.ts`). Deduplicated per budget per
+  period, so a budget that stays over its limit produces one alert for that period
+  rather than one per run.
 
 ### 3.7 Recurring transactions
 
 - A template with account, category, amount, type, frequency, start and end dates,
   and a next run date.
-- **Planned:** automatic posting on the run date. It needs a scheduler that does
-  not exist in this repo, so today a user posts manually.
+- Automatic posting on the run date, through `GET /api/cron/recurring`. Vercel
+  Cron calls it daily at 19:00 UTC, which is 00:30 IST. Hobby rejects hourly, so
+  a schedule can post up to a day late; catch-up is bounded to
+  `MAX_CATCH_UP_PERIODS` per run so a long-dormant row cannot post a backlog.
+- A period posts at most once, ever. The idempotency key is derived from the
+  schedule id and the period date rather than generated per attempt, so two
+  overlapping invocations replay the first result instead of double-posting.
+- `autoPost: false` means remind, not write: the schedule gets an `emi_reminder`
+  notification and does not advance, so the period the user was asked about is
+  still waiting for them.
 
 ### 3.8 Family sharing
 
@@ -321,8 +362,14 @@ other`, with name, currency, colour, icon and opening balance.
   family-scoped data, an admin also manages members and settings, and the owner
   also controls the family's existence.
 - Removing a member is a soft removal; history stays.
-- **Ownership transfer and family deletion are not built.** Both need a decision
-  about what happens to historical transactions; see §7.
+- **Deletion is built; ownership transfer is not.** The owner can delete the
+  family (`DELETE /api/families/:id`). Memberships, invites and the activity log go
+  with it; every financial row detaches and becomes personal to whoever owns it.
+  `loans.family_id` was the one foreign key on `CASCADE` rather than `SET NULL`, so
+  deleting a family used to destroy its members' loan history — fixed in migration
+  `0021`.
+- Ownership transfer is still open (§7). A silent transfer would leave two owners
+  or none, so it needs its own flow rather than a role dropdown.
 - Family operations exist twice on purpose: browser-direct through the Supabase
   client and RLS, and through REST for clients that hold a token. The REST path
   re-checks membership server-side rather than trusting RLS alone, because a
@@ -336,7 +383,12 @@ other`, with name, currency, colour, icon and opening balance.
   into principal, interest and late fee.
 - Loan lifecycle `active -> closed | defaulted | foreclosed`; payment lifecycle
   `pending -> paid | late | missed`.
-- **Planned:** amortisation preview and EMI reminders.
+- A `loan_due` notification fires when a loan's `due_date` is inside a seven-day
+  window. It reminds about the final repayment date, not each EMI: the schema has no
+  per-installment schedule for a loan, only `loan_payments` rows once they are
+  recorded. Guessing where a customer is in their tenure from `start_date` and
+  `emi_amount` would be arithmetic dressed as fact.
+- **Planned:** amortisation preview.
 
 ### 3.10 Dashboard and reports
 
@@ -359,9 +411,13 @@ other`, with name, currency, colour, icon and opening balance.
 - Aggregates are cached per user for 60 seconds and invalidated on write, so
   "how much did I spend" is correct right after logging an expense.
 - Rate limited by subscription plan.
-- **Planned:** proactive insights outside the chat, and family-wide AI context.
-  Today the tools are user-scoped, which means a family member's assistant does
-  not see the household view.
+- Proactive insights exist outside the chat (`GET /api/ai/insights`). The numbers
+  are computed in SQL and handed to the model as facts; the model writes the
+  sentence and has no tools, so the unattended path cannot reach the write tool.
+  An empty list is a normal answer — a month with nothing to flag gets silence, not
+  filler.
+- **Planned:** family-wide AI context. Today the tools are user-scoped, which means
+  a family member's assistant does not see the household view.
 
 ### 3.12 Notifications
 
@@ -369,9 +425,13 @@ other`, with name, currency, colour, icon and opening balance.
 subscription, ai_insight, system`.
 - In-app centre with unread count and mark-read, available over REST including a
   dedicated unread-count endpoint for a badge.
-- **No producer exists.** The endpoints work and are tested; nothing creates a
-  notification outside the seed script. Until the budget-alert and EMI-reminder
-  logic lands, this is four working endpoints reading an empty table.
+- One producer exists: the remind-only recurring path writes an `emi_reminder`
+  when an `autoPost: false` schedule comes due (`src/lib/recurring/post-due.ts`),
+  deduplicated on `recurringId:dueDate` so a re-run does not repeat it.
+- **`budget_alert`, `loan_due` and `low_balance` have no producer.** The endpoints
+  read and mark read correctly; for those three types the table stays empty until
+  the logic lands. The naming is also loose: a recurring reminder is filed under
+  `emi_reminder` even when the schedule is not a loan.
 
 ### 3.13 MCP server (Stage 1, built)
 
@@ -405,10 +465,21 @@ The integration layer that makes the backend independent of any one client.
 
 ### 3.14 Subscriptions and billing
 
-- Plans `free, pro, family, enterprise`; monthly or yearly. Stripe handles
-  Checkout, the Customer Portal and webhooks. The local row stays the source of
-  truth so no read path calls Stripe synchronously.
-- Price IDs come from `STRIPE_PRICE_*`; a plan without a configured price throws
+- Plans `free, pro, family, enterprise`; monthly or yearly. Razorpay handles
+  Checkout, Subscriptions and webhooks. The local row stays the source of truth so
+  no read path calls Razorpay synchronously.
+- **Checkout is a modal, not a redirect.** The server creates a subscription
+  against a pre-created plan and returns its id; the browser opens Razorpay
+  Checkout with it. The customer never leaves the page, so there is no success URL.
+- **Two paths grant the plan**, and both write the same resolved state keyed on the
+  user: the Checkout callback (`/api/subscriptions/verify`, signature-checked) and
+  the webhook, which is the source of truth. Whichever lands first wins.
+- **No customer portal exists.** Razorpay has none — the dashboard is the
+  merchant's and Checkout is a modal. The billing screen lists invoices itself,
+  each linking to Razorpay's own invoice page. Changing a card on a live mandate
+  needs Razorpay's dashboard flows; the screen does not offer a button that cannot
+  work.
+- Plan ids come from `RAZORPAY_PLAN_*`; a plan without a configured id throws
   rather than silently doing nothing.
 - **Planned:** trials, and feature gating beyond the AI message caps.
 
@@ -538,16 +609,22 @@ that determines whether the product premise holds.
 React Native client on the same REST API. It waits on Phase 2 and Phase 3, because
 building a second client on an unmeasured foundation inherits the holes.
 
-### Phase 5: the gaps named in §2.2 (complete except notification producers)
+### Phase 5: the gaps named in §2.2 (complete)
 
 All five v2.1 defects are closed: the `tags` filter applies, every list paginates,
 the rate limiter is shared, `budgetProgress` resolves each window once, and every
 JSON route caps its body. Verifying them found two more, both fixed: `/voice` was
 outside the protected prefixes, and the e2e suite had never run.
 
-What remains in this phase is the notification producers — the budget-alert and
-EMI-reminder logic — which is a product decision about when an alert fires, not a
-code gap.
+The three producers that had no writer — `budget_alert`, `loan_due` and
+`low_balance` — now exist, so every notification type has something that creates
+it. `DELETE /api/families/:id` and `GET /api/ai/insights` are built, which closes
+the last two entries on the "not built" list. Billing moved from Stripe to
+Razorpay on the owner's instruction, and the portal that Razorpay cannot offer was
+replaced with an invoice list rather than a dead link.
+
+What is left in the product is not code: trials, feature gating beyond the AI
+message caps, ownership transfer, and the mobile client in Phase 4.
 
 ---
 
@@ -555,13 +632,19 @@ code gap.
 
 1. **Should categorisation be required** for income and expense? It is optional at
    the schema level and the product wants it for reporting quality.
-2. **What happens to historical transactions when a family is deleted?** The schema
-   is asymmetric: most tables `SET NULL` on `family_id`, `loans` cascades. Confirm
-   whether that is intended.
+2. **~~What happens to historical transactions when a family is deleted?~~**
+   Answered on 2027-01-02, and the schema was wrong. `loans.family_id` was the only
+   cascade, so deleting a family destroyed loan history while keeping transactions.
+   Migration `0021` made it `SET NULL` like every other table: the family is a
+   sharing container, not the owner of anybody's money. `DELETE /api/families/:id`
+   now implements that.
 3. **Ownership transfer for families.** Deferred in `assignableFamilyMemberRoles`
-   as a separate, more sensitive flow. Needs design.
-4. **What runs the recurring-transaction scheduler?** Vercel Cron, a Supabase Edge
-   Function with `pg_cron`, or an external worker. Not chosen.
+   as a separate, more sensitive flow. Still needs design; a role dropdown that
+   silently reassigns ownership would either leave two owners or none.
+4. **~~What runs the recurring-transaction scheduler?~~** Answered: Vercel Cron,
+   daily at 19:00 UTC, because Hobby rejects hourly (commit `3677c9b`). The cost is
+   that a schedule can post up to a day late, which is acceptable for rent and
+   subscriptions and is recorded in §3.7.
 5. **How much provenance should an assistant-authored write record?** Token id,
    tool name, request id, client. Needs a decision before the MCP write tool is
    trusted with real money.

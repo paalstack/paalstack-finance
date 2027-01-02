@@ -74,6 +74,9 @@ importers:
       posthog-node:
         specifier: ^5.40.0
         version: 5.40.0(rxjs@7.8.2)
+      razorpay:
+        specifier: ^2.9.9
+        version: 2.9.9
       react:
         specifier: ^19.2.7
         version: 19.2.7
@@ -92,9 +95,6 @@ importers:
       resend:
         specifier: ^6.17.1
         version: 6.17.1
-      stripe:
-        specifier: ^22.3.0
-        version: 22.3.0(@types/node@25.9.4)
       tailwind-merge:
         specifier: ^3.3.1
         version: 3.6.0
@@ -5159,6 +5159,9 @@ packages:
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
 
+  razorpay@2.9.9:
+    resolution: {integrity: sha512-oTW5UozHktBNu1EGtt3et55bRS8AWyurO+eiIhDQzoNrIUmNmGfvx9bBAKxtyAyw7+l68k1V7njqSIi7vF/I0Q==}
+
   react-day-picker@9.14.0:
     resolution: {integrity: sha512-tBaoDWjPwe0M5pGrum4H0SR6Lyk+BO9oHnp9JbKpGKW2mlraNPgP9BMfsg5pWpwrssARmeqk7YBl2oXutZTaHA==}
     engines: {node: '>=18'}
@@ -5598,15 +5601,6 @@ packages:
   strip-json-comments@3.1.1:
     resolution: {integrity: sha512-6fPc+R4ihwqP6N/aIv2f1gMH8lOVtWQHoqC4yK6oSDVVocumAsfCqjkXnqiYMhmMwS/mEHLp7Vehlt3ql6lEig==}
     engines: {node: '>=8'}
-
-  stripe@22.3.0:
-    resolution: {integrity: sha512-ypO6xjVrMWs9SmIMeHr8naCx3dAQ0clxMdUTxn7Ejd7hmY9meBGfE+N4pVHkf9sUNebAHp6uJo6mV3GxDIc2cA==}
-    engines: {node: '>=18'}
-    peerDependencies:
-      '@types/node': '>=18'
-    peerDependenciesMeta:
-      '@types/node':
-        optional: true
 
   styled-jsx@5.1.6:
     resolution: {integrity: sha512-qSVyDTeMotdvQYoHWLNGwRFJHC+i+ZvdBRYosOFgC+Wg1vx4frN2/RG/NA7SYqqvKNLf39P2LSRA2pu6n0XYZA==}
@@ -10866,6 +10860,13 @@ snapshots:
 
   queue-microtask@1.2.3: {}
 
+  razorpay@2.9.9:
+    dependencies:
+      axios: 1.18.1
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
   react-day-picker@9.14.0(react@19.2.7):
     dependencies:
       '@date-fns/tz': 1.5.0
@@ -11392,10 +11393,6 @@ snapshots:
       min-indent: 1.0.1
 
   strip-json-comments@3.1.1: {}
-
-  stripe@22.3.0(@types/node@25.9.4):
-    optionalDependencies:
-      '@types/node': 25.9.4
 
   styled-jsx@5.1.6(@babel/core@7.29.7)(react@19.2.7):
     dependencies:

@@ -5,7 +5,7 @@ import { env } from '@/lib/env';
 /**
  * Server-side PostHog client for events captured outside the browser
  * (Server Actions, Route Handlers, webhooks — e.g. `subscription_cancelled`
- * fired from the Stripe webhook). Distinct from the `posthog-js` browser
+ * fired from the Razorpay webhook). Distinct from the `posthog-js` browser
  * client wired in `posthog-provider.tsx`.
  *
  * A single instance is safe to reuse across invocations within the same

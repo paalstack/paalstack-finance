@@ -18,7 +18,7 @@ See [`docs/PRD.md`](docs/PRD.md) for product scope and
 | Client state  | TanStack Query, Zustand                                                      |
 | Validation    | Zod, `@t3-oss/env-nextjs`                                                    |
 | AI            | Vercel AI SDK (`ai`, `@ai-sdk/react`) against any OpenAI-compatible endpoint |
-| Billing       | Stripe (Checkout, Customer Portal, webhooks)                                 |
+| Billing       | Razorpay (Checkout modal, Subscriptions, webhooks)                           |
 | Email         | Resend                                                                       |
 | Observability | Sentry (errors), PostHog (product analytics)                                 |
 | Testing       | Vitest (unit), Playwright (e2e)                                              |
@@ -44,7 +44,7 @@ to boot with a clear error if a **required** variable is missing:
   `SUPABASE_SECRET_KEY` — from your
   [Supabase project's API settings](https://supabase.com/dashboard/project/_/settings/api)
 
-Everything else (AI, Resend, Sentry, PostHog, Stripe) is **optional** — the
+Everything else (AI, Resend, Sentry, PostHog, Razorpay) is **optional** — the
 corresponding feature degrades gracefully (returns a clear `502
 EXTERNAL_SERVICE_ERROR`/no-ops/logs a dev warning) instead of crashing the
 app when unset. See [`.env.example`](.env.example) for the full list with
@@ -89,10 +89,17 @@ pnpm db:studio         # Drizzle Studio (visual DB browser)
   (`src/lib/ai/rate-limit.ts`). Aggregation queries are cached 60s per user
   and invalidated immediately (`updateTag`) on any transaction/budget/loan
   write — see `src/lib/ai/cache.ts`.
-- **Billing** (`/settings/billing`): Stripe Checkout + Customer Portal,
-  redirect-based (no Stripe.js/Elements client-side, so no publishable key
-  is needed). Webhook (`/api/webhooks/billing`) is the source of truth
-  sync point — the app never calls Stripe synchronously on a read path.
+- **Billing** (`/settings/billing`): Razorpay Subscriptions. The browser
+  opens Razorpay Checkout as a modal against a subscription the server has
+  already created, so the customer never leaves the page. Two paths can grant
+  the plan — the Checkout callback (`/api/subscriptions/verify`, which checks
+  the signature) and the webhook (`/api/webhooks/billing`, which is the source
+  of truth) — and both write the same resolved state, so whichever lands first
+  wins and the other is a no-op.
+- **No customer portal.** Razorpay has none: there is no hosted page where a
+  customer manages their card or downloads invoices. The billing screen lists
+  invoices itself, each linking to Razorpay's own invoice page, and changing a
+  card on a live mandate is not offered because there is no API for it here.
 
 ## Deploying to Vercel
 
@@ -104,17 +111,22 @@ whichever region is closest to your Supabase project).
    `vercel link` + `vercel --prod` via the CLI).
 2. Set every variable from `.env.example` that you want enabled in
    **Project Settings → Environment Variables**, for Production (and
-   Preview, if you want feature branches to have AI/Stripe/etc. too).
+   Preview, if you want feature branches to have AI/Razorpay/etc. too).
    `NEXT_PUBLIC_APP_URL` should be your real production URL — it's used to
-   build auth callback and Stripe redirect URLs.
-3. Point `STRIPE_WEBHOOK_SECRET` at a webhook endpoint configured in the
-   [Stripe Dashboard](https://dashboard.stripe.com/webhooks) targeting
-   `https://<your-domain>/api/webhooks/billing`, subscribed to
-   `customer.subscription.created|updated|deleted`.
-4. If using Sentry, set `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` as
+   build auth callback URLs.
+3. Create four Razorpay Plans (pro/family × monthly/yearly) in
+   [Subscriptions → Plans](https://dashboard.razorpay.com/app/subscriptions/plans)
+   and set `RAZORPAY_PLAN_*` to their `plan_...` ids. Razorpay bills against a
+   plan, not a price, so there is nothing to configure until the plans exist.
+4. Create a webhook at
+   [Dashboard → Webhooks](https://dashboard.razorpay.com/app/webhooks) targeting
+   `https://<your-domain>/api/webhooks/billing`, subscribed to the
+   `subscription.*` events, and set `RAZORPAY_WEBHOOK_SECRET` to the secret you
+   choose there. It is a **third** secret, not the API key secret.
+5. If using Sentry, set `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` as
    **build-time** env vars (Vercel → Production & Preview) so source maps
    upload during `next build`.
-5. Deploy. `pnpm build` runs `next build` (Sentry-wrapped, PostHog rewrites
+6. Deploy. `pnpm build` runs `next build` (Sentry-wrapped, PostHog rewrites
    applied automatically via `next.config.ts`).
 
 ### Applying migrations
@@ -157,6 +169,69 @@ pooler the app uses at runtime:
 ```bash
 DATABASE_URL="${DATABASE_URL/:6543/:5432}" pnpm db:migrate
 ```
+
+#### One limit remains: `app_finance` does not own the tables
+
+`pnpm db:migrate` can read the ledger, create the schema and run DDL in `public`,
+but it cannot `ALTER` or `DROP` a table it does not own. Every table is owned by
+`postgres`, so a migration that changes an existing table fails with
+`42501 must be owner of table ...`. That is what happened applying `0021` on
+2027-01-02, and it is not a grant worth widening: `app_finance` owning the tables
+would let the app drop its own schema.
+
+So the split is:
+
+| Migration kind                    | How it applies                     |
+| --------------------------------- | ---------------------------------- |
+| Creates a table, index or type    | `pnpm db:migrate` as `app_finance` |
+| Alters or drops an existing table | Management API as `postgres`       |
+
+Both write the same ledger row, so `db:check-migrations` sees them identically.
+A hand-applied migration needs its `sha256` and its journal `when` written into
+the ledger inside the same transaction, as the SQL below shows:
+
+```sql
+begin;
+-- The id sequence can lag max(id) after a hand-applied migration.
+select setval('drizzle.__drizzle_migrations_id_seq',
+              (select max(id) from drizzle.__drizzle_migrations));
+-- ... the migration's statements, split on `--> statement-breakpoint` ...
+insert into drizzle.__drizzle_migrations (hash, created_at)
+values (encode(sha256(<file body as bytes>), 'hex'), <journal "when">);
+commit;
+```
+
+A wrong hash makes drizzle think the migration never ran and re-apply it later, so
+copy it from `sha256sum` rather than retyping it.
+
+### Running the tests that need a database
+
+`pnpm test` runs everything, and 43 of those tests want a real Postgres: the
+limiter is a table with an upsert, the cursor suites walk real rows, and the
+cross-tenant integration tests replay an exploit against the real mutation SQL.
+Without a database they skip, which is how CI ran them for months.
+
+```bash
+docker run -d --name pf-ci-pg -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=ratelimit -p 55432:5432 postgres:16-alpine
+
+URL=postgresql://postgres:test@127.0.0.1:55432/ratelimit
+
+# A bare Postgres has no `authenticated` role and no `auth.uid()`, both of which
+# every RLS policy needs. This adds them.
+psql "$URL" -v ON_ERROR_STOP=1 -q -f scripts/ci-db-bootstrap.sql
+
+DATABASE_URL="$URL" pnpm db:migrate
+
+RATE_LIMIT_TEST_DATABASE_URL="$URL" TEST_DATABASE_URL="$URL" pnpm test
+```
+
+Two variable names, one database. The limiter and cursor suites read
+`RATE_LIMIT_TEST_DATABASE_URL`; the integration tests read `TEST_DATABASE_URL`.
+Set both or half the SQL tests skip silently.
+
+CI does all of this in the `Unit tests` job, then asserts the skip count is zero,
+because a suite that skips still exits green.
 
 ### Checking for drift
 
@@ -204,9 +279,11 @@ is never added to it.
 - [ ] PostHog key set (`NEXT_PUBLIC_POSTHOG_KEY`) if you want analytics;
       confirm events appear (`login_completed`, `signup_completed`,
       `ai_message_sent`, `checkout_started`, `subscription_cancelled`).
-- [ ] Stripe is in **live mode** keys (not test mode) with real
-      `STRIPE_PRICE_*` price IDs, and the webhook endpoint is registered
-      against the production URL with the live signing secret.
+- [ ] Razorpay is in **live mode** keys (not test mode), the four
+      `RAZORPAY_PLAN_*` ids belong to live-mode plans, and the webhook is
+      registered against the production URL with the live signing secret. A
+      test-mode plan id with a live key fails at checkout with a confusing
+      "plan does not exist" rather than an auth error.
 - [ ] `AI_API_KEY` set with a provider/model you're comfortable paying for
       (or a free-tier model) — verify the per-plan daily message caps in
       `src/lib/ai/rate-limit.ts` match your intended cost ceiling.

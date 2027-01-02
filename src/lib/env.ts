@@ -49,15 +49,21 @@ export const env = createEnv({
     POSTHOG_KEY: z.string().min(1).optional(),
     POSTHOG_HOST: z.url().default('https://us.i.posthog.com'),
 
-    // Stripe-backed billing — optional. lib/billing degrades gracefully when
-    // unset: checkout/portal actions throw ExternalServiceError instead of
-    // silently no-oping, consistent with lib/ai and lib/email.
-    STRIPE_SECRET_KEY: z.string().min(1).optional(),
-    STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
-    STRIPE_PRICE_PRO_MONTHLY: z.string().min(1).optional(),
-    STRIPE_PRICE_PRO_YEARLY: z.string().min(1).optional(),
-    STRIPE_PRICE_FAMILY_MONTHLY: z.string().min(1).optional(),
-    STRIPE_PRICE_FAMILY_YEARLY: z.string().min(1).optional(),
+    // Razorpay-backed billing — optional. lib/billing degrades gracefully when
+    // unset: checkout throws ExternalServiceError instead of silently no-oping,
+    // consistent with lib/ai and lib/email.
+    //
+    // Razorpay and Stripe model recurring billing differently, which is why the
+    // shape here differs from a straight rename. Stripe Checkout takes a *price*;
+    // Razorpay takes a *plan* you create once in the dashboard, and a subscription
+    // is then created against it. So these are plan ids (`plan_...`), not prices.
+    RAZORPAY_KEY_ID: z.string().min(1).optional(),
+    RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
+    RAZORPAY_PLAN_PRO_MONTHLY: z.string().min(1).optional(),
+    RAZORPAY_PLAN_PRO_YEARLY: z.string().min(1).optional(),
+    RAZORPAY_PLAN_FAMILY_MONTHLY: z.string().min(1).optional(),
+    RAZORPAY_PLAN_FAMILY_YEARLY: z.string().min(1).optional(),
   },
 
   client: {
@@ -69,6 +75,11 @@ export const env = createEnv({
       .default(false),
     NEXT_PUBLIC_SUPABASE_URL: z.url(),
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
+    // Razorpay Checkout runs in the browser and is constructed with the key id.
+    // That is public by design — the secret stays server-side and is what signs
+    // every API call. Public rather than fetched from the checkout response so the
+    // Checkout script can be loaded before the user picks a plan.
+    NEXT_PUBLIC_RAZORPAY_KEY_ID: z.string().min(1).optional(),
     NEXT_PUBLIC_SENTRY_DSN: z.url().optional(),
     NEXT_PUBLIC_POSTHOG_KEY: z.string().min(1).optional(),
     NEXT_PUBLIC_POSTHOG_HOST: z.url().default('https://us.i.posthog.com'),
@@ -96,17 +107,19 @@ export const env = createEnv({
     SENTRY_AUTH_TOKEN: process.env.SENTRY_AUTH_TOKEN,
     POSTHOG_KEY: process.env.POSTHOG_KEY,
     POSTHOG_HOST: process.env.POSTHOG_HOST,
-    STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
-    STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
-    STRIPE_PRICE_PRO_MONTHLY: process.env.STRIPE_PRICE_PRO_MONTHLY,
-    STRIPE_PRICE_PRO_YEARLY: process.env.STRIPE_PRICE_PRO_YEARLY,
-    STRIPE_PRICE_FAMILY_MONTHLY: process.env.STRIPE_PRICE_FAMILY_MONTHLY,
-    STRIPE_PRICE_FAMILY_YEARLY: process.env.STRIPE_PRICE_FAMILY_YEARLY,
+    RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
+    RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
+    RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
+    RAZORPAY_PLAN_PRO_MONTHLY: process.env.RAZORPAY_PLAN_PRO_MONTHLY,
+    RAZORPAY_PLAN_PRO_YEARLY: process.env.RAZORPAY_PLAN_PRO_YEARLY,
+    RAZORPAY_PLAN_FAMILY_MONTHLY: process.env.RAZORPAY_PLAN_FAMILY_MONTHLY,
+    RAZORPAY_PLAN_FAMILY_YEARLY: process.env.RAZORPAY_PLAN_FAMILY_YEARLY,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
     NEXT_PUBLIC_APP_NAME: process.env.NEXT_PUBLIC_APP_NAME,
     NEXT_PUBLIC_DEBUG_MODE: process.env.NEXT_PUBLIC_DEBUG_MODE,
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    NEXT_PUBLIC_RAZORPAY_KEY_ID: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
     NEXT_PUBLIC_SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN,
     NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
     NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,

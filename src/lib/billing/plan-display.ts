@@ -1,11 +1,17 @@
 import type { SubscriptionPlan } from '@/lib/db/schema/subscriptions';
 
 /**
- * Client-safe plan display metadata — deliberately has zero imports besides
+ * Client-safe plan display metadata - deliberately has zero imports besides
  * types, so it can be imported directly from Client Components (the billing
- * settings page) without dragging in `@/lib/env`/`stripe`/`db`, which the
+ * settings page) without dragging in `@/lib/env`/`razorpay`/`db`, which the
  * rest of `lib/billing` depends on and which are not safe to bundle into the
- * browser. Prices are indicative (INR/month); Stripe is the source of truth.
+ * browser.
+ *
+ * `priceMonthly` is what the card shows, not what is charged. The charged amount
+ * lives on the Razorpay plan and is what Checkout displays; these numbers are here
+ * so the grid can render before any network call. Keeping two sources means they
+ * can disagree, so a change to pricing has to touch both - a Razorpay plan and this
+ * table.
  */
 export const PLAN_DISPLAY: Record<
   SubscriptionPlan,

@@ -708,9 +708,14 @@ Manually trigger posting the next instance immediately as a real
 
 Stops future runs. **200 OK** → `{ "id": "uuid", "deleted": true }`.
 
-> **Planned infra dependency:** automatic `autoPost` execution on
-> `nextRunDate` requires a scheduled job (PRD Open Q #5) — until that exists,
-> only `post-now` (manual) is functional.
+> **Automatic posting is live.** `GET /api/cron/recurring` posts every schedule
+> whose `autoPost` is true and whose `nextRunDate` has passed. Vercel Cron calls
+> it daily at 19:00 UTC (00:30 IST); Hobby rejects hourly, so a post can land up
+> to a day after the run date. Each period posts at most once, keyed on
+> `(scheduleId, periodDate)`, so a re-run is safe. A schedule with
+> `autoPost: false` is not posted and does not advance; it produces an
+> `emi_reminder` notification instead. `post-now` still exists for posting a
+> schedule outside its date.
 
 ---
 
@@ -805,8 +810,26 @@ Update family `name`/`description`/`currency`. Requires role ≥ `admin`.
 
 ### 8.9 `DELETE /api/families/:id`
 
-Requires caller role = `owner`. See PRD Open Q #3 for retention semantics
-of historical family-scoped transactions/budgets before implementing.
+Requires caller role = `owner`. An `admin` is refused: destroying the container
+every member's rows hang off is the owner's decision.
+
+**What is destroyed:** the family, its `family_members`, `family_invites` and
+`family_activity_log` rows.
+
+**What survives, detached:** accounts, transactions, budgets, loans,
+notifications, subscriptions and AI conversations all reference `families.id` with
+`ON DELETE SET NULL`, so each row survives with `family_id = null` and reverts to
+being personal to whoever owns it. `loans` was the exception until migration
+`0021` changed its cascade from `DELETE` to `SET NULL`; before that, deleting a
+family silently destroyed its members' loan and EMI history while keeping their
+transactions.
+
+**200 OK** → `{ "id": "uuid", "deleted": true }`.
+**Errors:** `403 FORBIDDEN` when the caller is not the owner; `403` when the
+caller is not a member at all.
+
+Not reversible, and not a soft delete: `is_active` exists but a deactivated family
+would keep its invite code reserved and its name taken in a way no screen explains.
 
 ---
 
@@ -1052,26 +1075,40 @@ Mid-stream provider errors (timeout, model failure) are logged
 server-side and surfaced to the client as an AI SDK stream error part,
 not a top-level HTTP error — the `ChatPanel` UI shows a retry affordance.
 
-### 11.6 `GET /api/ai/insights` — 🆕 Proposed, not implemented
+### 11.6 `GET /api/ai/insights`
 
-Proactive, pre-computed insights (not a chat) for the dashboard, independent
-of the conversational assistant. Still only a proposal — see PRD §3.10 "Not
-yet implemented".
+Proactive insights, generated rather than asked for. No query params: it reads the
+caller's own current-month data.
 
-**Query params:** `familyId` (optional).
+The numbers are computed in SQL (`dashboardSummary`, `budgetProgress`,
+`spendingByCategory`) and handed to the model as facts. The model writes the
+sentence; it never does the arithmetic, and it has no tools — so this unattended
+path cannot reach the write tool the chat assistant has.
 
-**200 OK** → `AiInsight[]` per `src/features/ai/types.ts`:
+Rate limited on the **read** bucket, not the AI message bucket: the user did not
+spend a message, and charging them for a screen refreshing itself would make the
+assistant feel metered.
+
+**200 OK** → `{ "insights": AiInsight[] }` (`src/lib/ai/insights.ts`):
 
 ```json
-[
-  {
-    "id": "uuid",
-    "category": "budget",
-    "message": "You've spent 92% of your Dining budget with 10 days left.",
-    "severity": "warning"
-  }
-]
+{
+  "insights": [
+    {
+      "id": "dining-budget-reached",
+      "title": "Dining budget reached",
+      "body": "You have spent ₹4,200 of your ₹4,000 Dining budget with 10 days left in January.",
+      "severity": "warning"
+    }
+  ]
+}
 ```
+
+An empty list is a normal answer, not a missing resource: a month with nothing
+worth flagging returns `{ "insights": [] }` rather than filler. `severity` is
+`info` or `warning`; `warning` means there is something to act on.
+
+**Errors:** `502 EXTERNAL_SERVICE_ERROR` if AI is not configured.
 
 ---
 
@@ -1119,10 +1156,18 @@ Marks all of the caller's unread notifications as read.
 
 ---
 
-## 13. Subscriptions / Billing — ✅ Implemented (Stripe)
+## 13. Subscriptions / Billing — ✅ Implemented (Razorpay)
 
 Backed by: `src/lib/db/schema/subscriptions.ts`, `src/lib/billing/**`.
-Stripe is the integrated provider.
+Razorpay is the integrated provider. The client half lives in
+`src/features/billing/**`.
+
+**How the flow differs from a hosted checkout.** Razorpay Checkout is a modal
+opened in our own page against a subscription the server has already created. So
+there is no redirect, no success URL, and no portal. Access is granted by the
+`plan` field on the local row, which is written from two places — the Checkout
+callback and the webhook — both of which resolve the same state and write it
+keyed on the user, so whichever arrives first wins and the second is a no-op.
 
 ### 13.1 `Subscription` object
 
@@ -1157,55 +1202,148 @@ signup trigger needed.
 
 ### 13.3 `POST /api/subscriptions/checkout`
 
-**Body:** `{ "plan": "pro"|"family"|"enterprise", "billingCycle": "monthly"|"yearly" }`
-(`checkoutRequestSchema`). Note: `enterprise` has no self-serve Stripe
-price configured — the client routes `enterprise` to a `mailto:` sales
-link instead of calling this endpoint.
+**Body:** `{ "plan": "pro"|"family", "billingCycle": "monthly"|"yearly" }`
+(`checkoutRequestSchema`). `enterprise` is not accepted: it is sales-assisted and
+the client routes it to a `mailto:` link instead of calling this endpoint.
 
-**200 OK** → `{ "checkoutUrl": "https://checkout.stripe.com/..." }`.
+Creates a Razorpay subscription against a pre-created plan and records its id on
+the local row **before returning**, so a webhook arriving immediately after has a
+row to match.
+
+**200 OK** →
+
+```json
+{
+  "providerSubscriptionId": "sub_...",
+  "keyId": "rzp_...",
+  "prefill": { "name": "Asha", "email": "asha@example.com" }
+}
+```
+
+The client passes this to Razorpay Checkout. There is no `checkoutUrl`.
+
 **Errors:** `502 EXTERNAL_SERVICE_ERROR` if billing is not configured
-(`isBillingEnabled()` false, i.e. `STRIPE_SECRET_KEY` unset) or if no
-`STRIPE_PRICE_*` env var is set for the requested plan/cycle.
+(`isBillingEnabled()` false, i.e. `RAZORPAY_KEY_ID` or `RAZORPAY_KEY_SECRET`
+unset) or if no `RAZORPAY_PLAN_*` env var is set for the requested plan/cycle.
+`422 VALIDATION_ERROR` if the caller is already on that plan.
 
-### 13.4 `POST /api/subscriptions/portal` — 🆕 shipped, not in original draft
+### 13.4 `GET /api/subscriptions/invoices`
 
-No body. Creates a Stripe Customer Portal session (invoices, payment
-method, self-serve plan changes/cancellation via Stripe's hosted UI).
+Replaces the old `POST /api/subscriptions/portal`. Razorpay has no
+customer-facing portal — the dashboard is the merchant's and Checkout is a modal —
+so rather than return a link that does not exist, this serves the data the portal
+was there for.
 
-**200 OK** → `{ "portalUrl": "https://billing.stripe.com/..." }`.
-**Errors:** `502 EXTERNAL_SERVICE_ERROR` if billing is not configured.
+**200 OK** →
+
+```json
+{
+  "invoices": [
+    {
+      "id": "inv_...",
+      "number": "PF-2027-001",
+      "status": "paid",
+      "amount": 299.0,
+      "currency": "INR",
+      "issuedAt": "2027-01-01T00:00:00.000Z",
+      "paidAt": "2027-01-01T00:04:12.000Z",
+      "shortUrl": "https://rzp.io/i/..."
+    }
+  ]
+}
+```
+
+`amount` is converted from Razorpay's smallest unit (paise) at this boundary, so
+no consumer has to remember. `shortUrl` is Razorpay's own invoice page, where the
+customer can download the PDF.
+
+**Errors:** `422 VALIDATION_ERROR` when the caller has no provider subscription
+yet (nothing to list); `502 EXTERNAL_SERVICE_ERROR` if billing is not configured.
+
+**Not offered:** changing the payment method on a live mandate. There is no API
+for it in this integration, so the screen does not show a button that cannot work.
+See PRD §3.14.
 
 ### 13.5 `POST /api/subscriptions/cancel`
 
-Sets `cancelAtPeriodEnd: true` on both Stripe (via
-`stripe.subscriptions.update`) and the local row — Stripe is updated
-first, then mirrored locally, so a Stripe failure never leaves the local
-row out of sync. Does not immediately revoke access.
+No body. Calls `razorpay.subscriptions.cancel(id, true)` — `true` is
+`cancel_at_cycle_end`, so the customer keeps the period they have paid for — then
+mirrors the flag locally. Razorpay first, local row second: if Razorpay refuses,
+the local row must not claim a cancellation that will never happen.
 
 **200 OK** → `{ id, plan, status, cancelAtPeriodEnd, currentPeriodEnd }`.
-**Errors:** `422 VALIDATION_ERROR` if the caller has no active paid
-subscription to cancel; `502 EXTERNAL_SERVICE_ERROR` if billing is not
+**Errors:** `422 VALIDATION_ERROR` if the caller has no active paid subscription,
+or if Razorpay rejects the cancel (already cancelled, expired, completed — its own
+description is passed through); `502 EXTERNAL_SERVICE_ERROR` if billing is not
 configured.
 
-### 13.6 `POST /api/webhooks/billing` — Stripe webhook (server-to-server)
+### 13.6 `POST /api/webhooks/billing` — Razorpay webhook (server-to-server)
 
-Not user-authenticated; verified via the `stripe-signature` header against
-`STRIPE_WEBHOOK_SECRET` instead of a Supabase session
-(`src/lib/billing/webhook-handlers.ts`). Handles
-`customer.subscription.{created,updated,deleted}` to keep the local
-`subscriptions` row's `plan`/`status`/`currentPeriodEnd`/
-`providerSubscriptionId` in sync with Stripe — subscription lifecycle
-events carry the full subscription object and are more reliable than
-trusting `checkout.session.completed` alone, so that event and
-`invoice.payment_failed` are intentionally not handled yet
-(**Planned** if dunning/payment-failure UX is needed later). The local row
-remains the source of truth for the rest of the app so no other route calls
-Stripe synchronously on the read path. A Stripe subscription is tied back
-to a local user via `subscription_data.metadata.userId`, set at Checkout
-time (`src/lib/billing/checkout.ts`).
+Not user-authenticated. Verified via the `X-Razorpay-Signature` header, an
+HMAC-SHA256 of the **raw** request body keyed with `RAZORPAY_WEBHOOK_SECRET`
+(`src/lib/billing/signature.ts`). The route reads `request.text()` and verifies
+before parsing anything — a `JSON.parse`/`JSON.stringify` round trip changes the
+bytes and every genuine webhook would fail.
 
-**200 OK** → `{ "received": true }`. **400** on signature verification
-failure.
+Handled events, and what each means locally:
+
+| Event                                                                                                                          | Local effect                                |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `subscription.authenticated`, `subscription.activated`, `subscription.charged`, `subscription.updated`, `subscription.pending` | Upsert the row from the resolved state      |
+| `subscription.cancelled`, `subscription.halted`, `subscription.completed`                                                      | Revert to `free` and clear the provider ids |
+
+Status mapping (`src/lib/billing/webhook-handlers.ts`), where three of them carry
+a decision:
+
+| Razorpay                   | Local       | Why                                                                                       |
+| -------------------------- | ----------- | ----------------------------------------------------------------------------------------- |
+| `created`, `authenticated` | `trialing`  | Mandate authorised, first charge may not have settled. Not a paying customer yet.         |
+| `active`                   | `active`    |                                                                                           |
+| `pending`                  | `past_due`  | A failed charge Razorpay is still retrying — the dunning window.                          |
+| `halted`, `expired`        | `expired`   | Retries exhausted. The plan is downgraded rather than leaving a dead card on a paid plan. |
+| `cancelled`                | `cancelled` |                                                                                           |
+| `completed`                | `expired`   | Bounded subscription ran its cycles.                                                      |
+
+The local row is tied to a user via `notes.userId`, set at creation
+(`src/lib/billing/checkout.ts`) and echoed back by Razorpay. Razorpay has no
+concept of our ids, so that note is the only link.
+
+**200 OK** → `{ "received": true }`, including for events deliberately ignored:
+Razorpay retries any non-2xx, so a 404 on an unhandled type would produce a retry
+loop for an event we have chosen not to act on. **400** on signature failure.
+**500** when a verified event could not be applied — the case where a retry is
+the right outcome. **503** when the webhook secret is unset, so Razorpay keeps
+retrying until the env is fixed.
+
+### 13.7 `POST /api/subscriptions/verify`
+
+The browser's Checkout callback. `POST` body is the triple Razorpay Checkout
+returned:
+
+```json
+{
+  "razorpayPaymentId": "pay_...",
+  "razorpaySubscriptionId": "sub_...",
+  "razorpaySignature": "..."
+}
+```
+
+Checks the signature (HMAC of `paymentId|subscriptionId` keyed with the **API key
+secret** — a different secret from the webhook one), then fetches the
+subscription and confirms `notes.userId` matches the caller. That second check
+matters: a genuine signature for _another_ user's subscription would otherwise
+pass verification and upgrade the wrong account.
+
+Only an `active` or `authenticated` subscription is written.
+
+**200 OK** → `{ "applied": true, "status": "active", "plan": "pro" }`, or
+`{ "applied": false, "status": "created" }` when the mandate is authorised but not
+yet active — the webhook will settle it, and the client keeps polling rather than
+claiming success.
+
+**Errors:** `422 VALIDATION_ERROR` on a bad signature (the caller is
+authenticated; the payload is what cannot be trusted), on a subscription
+belonging to another account, or on an unknown plan id.
 
 ---
 
@@ -1231,16 +1369,21 @@ code exists.
 | AI Conversations & Chat | `/api/ai/*`                          | session                | n/a (user only)      | ✅ Live                            |
 | Notifications           | `/api/notifications`                 | session                | n/a                  | ✅ Live (no producer yet, see §12) |
 | Subscriptions           | `/api/subscriptions/*`               | session                | n/a (user only)      | ✅ Live                            |
-| Billing webhook         | `/api/webhooks/billing`              | Stripe signature       | n/a                  | ✅ Live                            |
+| Billing webhook         | `/api/webhooks/billing`              | Razorpay signature     | n/a                  | ✅ Live                            |
 | MCP server              | `/api/mcp`                           | `pfm_` token           | ✅ (per tool)        | ✅ Live (see §15)                  |
 | MCP tokens              | `/api/mcp-tokens`                    | session                | n/a                  | ✅ Live (see §15.5)                |
 | Voice transcribe        | `/api/voice/transcribe`              | session                | n/a                  | ✅ Live (see §16)                  |
 | Voice commit            | `/api/voice/commit`                  | session                | n/a                  | ✅ Live (see §16)                  |
 
-Known gaps in the REST surface, tracked rather than implied:
-`DELETE /api/families/:id` and `GET /api/ai/insights` are not built. Cursor
-pagination now covers every list (§1.5), rate limits are shared across instances
-(§1.8), and every JSON route enforces a 64 KB body cap (§1.9).
+Every route in this contract is built. Cursor pagination covers every list
+(§1.5), rate limits are shared across instances (§1.8), every JSON route enforces
+a 64 KB body cap (§1.9), and the last two gaps — `DELETE /api/families/:id`
+(§8.9) and `GET /api/ai/insights` (§11.6) — closed on 2027-01-02.
+
+The gaps that remain are product decisions rather than missing code, and are named
+where they live: payment-method changes on a live Razorpay mandate (§13.4), trials
+and feature gating beyond the AI message caps (PRD §3.14), and ownership transfer
+for a family (PRD §7).
 
 ## 15. MCP Server
 
@@ -1665,11 +1808,13 @@ the job runs.
   at some point on the 5th, not at 09:00. Adding a time means a column and a
   timezone per schedule.
 - **No retry after a permanent failure beyond the next run.** An archived account
-  is retried every hour forever until the user fixes it, which is noisy in the log
-  and correct in the ledger.
+  is retried on every cron run, forever, until the user fixes it. The cron is
+  daily, so that is one failed attempt and one log line a day, which is noisy and
+  correct: the row stays in the ledger rather than disappearing because its
+  account was archived.
 - **Reminder dedupe is checked in code, not enforced by the database.** An unread
   `emi_reminder` naming the same schedule and period suppresses a second one, so
-  hourly runs do not produce 24 identical notifications. If two invocations ever
+  repeated runs do not stack identical notifications. If two invocations ever
   race that check the cost is one duplicate notification, not a duplicate
   transaction. Making it a partial unique index on
   `(userId, type, data->>'recurringId', data->>'dueDate')` would close it

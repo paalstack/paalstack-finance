@@ -1,5 +1,6 @@
 import { failure, handleRouteError, ok } from '@/lib/api/respond';
 import { env } from '@/lib/env';
+import { produceNotifications } from '@/lib/notifications/producers';
 import { postDueRecurringTransactions } from '@/lib/recurring/post-due';
 import { ERROR_CODES } from '@/lib/utils/error';
 import { logger } from '@/lib/utils/logger';
@@ -7,9 +8,17 @@ import { logger } from '@/lib/utils/logger';
 /**
  * GET /api/cron/recurring
  *
- * Posts every recurring transaction that has come due. Vercel Cron calls this on
- * a schedule; the same endpoint is safe to curl by hand because every post is
- * idempotent per (schedule, period).
+ * Posts every recurring transaction that has come due, then runs the notification
+ * producers. Vercel Cron calls this on a schedule; the same endpoint is safe to curl
+ * by hand because every post is idempotent per (schedule, period) and every
+ * notification is deduplicated on a stable key.
+ *
+ * Both jobs share one endpoint on purpose. Vercel's Hobby plan allows two cron jobs
+ * and this project already uses one, so a second schedule would be a plan upgrade
+ * rather than a design improvement. They also share a reason to run: a recurring
+ * post changes account balances, which is exactly what the low-balance producer
+ * reads, so running the producers after the posts means they see the new numbers
+ * instead of yesterday's.
  *
  * **Why this is not a Server Action.** Actions require a session, and this runs
  * with nobody logged in. It is the only write path in the codebase entered
@@ -65,11 +74,21 @@ export const GET = async (request: Request) => {
     const capped = outcome.results.filter((r) => r.capped).length;
 
     /**
+     * Producers run after the posts and outside their try/catch.
+     *
+     * Outside because a notification failure must not lose the record of what was
+     * posted: `produceNotifications` isolates each producer and reports failures in
+     * its own outcome, so the response can carry both results honestly. If this threw,
+     * the caller would see a 500 for a run that did post transactions.
+     */
+    const notificationsOutcome = await produceNotifications();
+
+    /**
      * A run that posted nothing and considered nothing is still a 200.
      *
-     * It is the normal case most of the time: the cron fires hourly and most
-     * hours have nothing due. Reporting that as an error would make every
-     * monitor permanently red and train everyone to ignore it.
+     * It is the normal case most of the time: the cron fires daily and most days have
+     * nothing due. Reporting that as an error would make every monitor permanently red
+     * and train everyone to ignore it.
      */
     return ok({
       today: outcome.today,
@@ -79,6 +98,7 @@ export const GET = async (request: Request) => {
       cappedSchedules: capped,
       failures: outcome.failures,
       results: outcome.results,
+      notifications: notificationsOutcome,
     });
   } catch (error) {
     logger.error('Recurring cron run failed', {

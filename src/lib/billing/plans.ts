@@ -5,36 +5,86 @@ import type { SubscriptionBillingCycle, SubscriptionPlan } from '@/lib/db/schema
 
 export * from './plan-display';
 
-/** Plans purchasable via self-serve Stripe Checkout (`enterprise` is sales-assisted). */
-export type PaidPlan = Exclude<SubscriptionPlan, 'free'>;
+/**
+ * Plans purchasable without a sales conversation. `enterprise` is excluded and the
+ * UI routes it to email instead, so there is no plan id to look up.
+ */
+export type PaidPlan = Exclude<SubscriptionPlan, 'free' | 'enterprise'>;
 
-type PriceIdsByCycle = Record<SubscriptionBillingCycle, string | undefined>;
+type PlanIdsByCycle = Record<SubscriptionBillingCycle, string | undefined>;
 
-const PLAN_PRICE_IDS: Record<PaidPlan, PriceIdsByCycle> = {
-  pro: { monthly: env.STRIPE_PRICE_PRO_MONTHLY, yearly: env.STRIPE_PRICE_PRO_YEARLY },
-  family: { monthly: env.STRIPE_PRICE_FAMILY_MONTHLY, yearly: env.STRIPE_PRICE_FAMILY_YEARLY },
-  enterprise: { monthly: undefined, yearly: undefined },
-};
+/**
+ * Razorpay plans are created once in the dashboard and referenced by id, so the
+ * configuration here is four plan ids rather than four prices.
+ *
+ * Read lazily rather than at module scope. `env` is a getter object, but building
+ * this map eagerly means importing `lib/billing` during `next build` evaluates
+ * four env reads for a feature the build never exercises. It also makes the
+ * "not configured" case a per-call error instead of a module-load crash.
+ */
+const planIds = (): Record<PaidPlan, PlanIdsByCycle> => ({
+  pro: {
+    monthly: env.RAZORPAY_PLAN_PRO_MONTHLY,
+    yearly: env.RAZORPAY_PLAN_PRO_YEARLY,
+  },
+  family: {
+    monthly: env.RAZORPAY_PLAN_FAMILY_MONTHLY,
+    yearly: env.RAZORPAY_PLAN_FAMILY_YEARLY,
+  },
+});
 
-export const getPriceId = (plan: PaidPlan, billingCycle: SubscriptionBillingCycle): string => {
-  const priceId = PLAN_PRICE_IDS[plan][billingCycle];
-  if (!priceId) {
+export const getRazorpayPlanId = (
+  plan: PaidPlan,
+  billingCycle: SubscriptionBillingCycle
+): string => {
+  const planId = planIds()[plan][billingCycle];
+
+  if (!planId) {
     throw new ExternalServiceError(
-      'Stripe',
-      `No price is configured for ${plan}/${billingCycle}. Set the matching STRIPE_PRICE_* env var.`
+      'Razorpay',
+      `No Razorpay plan is configured for ${plan}/${billingCycle}. Set the matching RAZORPAY_PLAN_* env var.`
     );
   }
-  return priceId;
+
+  return planId;
 };
 
-/** Reverse lookup used by the webhook handler to map a Stripe price back onto our plan model. */
-export const resolvePlanFromPriceId = (
-  priceId: string
+/**
+ * Reverse lookup: a Razorpay plan id back to our plan and cycle.
+ *
+ * Needed because a webhook carries `plan_id` and nothing else that identifies
+ * which of our plans it belongs to. Returning `null` rather than throwing is
+ * deliberate — the webhook handler logs and ignores an unknown plan instead of
+ * returning a 500 to Razorpay, which would make Razorpay retry an event we can
+ * never process.
+ */
+export const resolvePlanFromRazorpayPlanId = (
+  planId: string
 ): { plan: PaidPlan; billingCycle: SubscriptionBillingCycle } | null => {
-  for (const plan of Object.keys(PLAN_PRICE_IDS) as PaidPlan[]) {
-    for (const billingCycle of Object.keys(PLAN_PRICE_IDS[plan]) as SubscriptionBillingCycle[]) {
-      if (PLAN_PRICE_IDS[plan][billingCycle] === priceId) return { plan, billingCycle };
+  const configured = planIds();
+
+  for (const plan of Object.keys(configured) as PaidPlan[]) {
+    for (const billingCycle of Object.keys(configured[plan]) as SubscriptionBillingCycle[]) {
+      if (configured[plan][billingCycle] === planId) return { plan, billingCycle };
     }
   }
+
   return null;
+};
+
+/**
+ * How many billing cycles a subscription runs for before Razorpay stops charging.
+ *
+ * Razorpay requires a bounded subscription: `total_count` (cycles) or `end_at`,
+ * never both. There is no "until cancelled" option, so a long horizon is used and
+ * cancellation is how a user actually stops paying.
+ *
+ * Ten years. The ceiling exists so an abandoned subscription cannot bill forever
+ * after the customer has walked away, and ten years is longer than any plausible
+ * customer lifetime for a personal finance app while staying well inside
+ * Razorpay's 100-year maximum.
+ */
+export const TOTAL_BILLING_CYCLES: Record<SubscriptionBillingCycle, number> = {
+  monthly: 120,
+  yearly: 10,
 };

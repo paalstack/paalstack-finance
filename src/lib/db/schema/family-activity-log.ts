@@ -13,6 +13,16 @@ export const familyActivityActionEnum = pgEnum('family_activity_action', [
   'member_role_changed',
   'invite_revoked',
   'invite_resent',
+  /**
+   * The family's own last event.
+   *
+   * Written in the same transaction as the delete, so it exists only for the
+   * duration of that transaction - `family_activity_log` cascades with the family.
+   * It is here for the audit trail of a failed delete (the insert shows up in a
+   * statement log) and so the action is representable, not because a reader will
+   * find it afterwards. There is no family left to read the log of.
+   */
+  'family_deleted',
 ]);
 
 export const familyActivityLog = pgTable(

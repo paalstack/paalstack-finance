@@ -442,3 +442,65 @@ export const canWriteFamily = async (userId: string, familyId: string): Promise<
 
   return row ? canWriteFamilyData(row.role) : false;
 };
+
+/**
+ * Deletes a family. Owner only.
+ *
+ * What survives is the whole design of this function, so it is worth stating:
+ *
+ *   - **Financial history survives.** Accounts, transactions, budgets, loans,
+ *     notifications, subscriptions and AI conversations all reference
+ *     `families.id` with `ON DELETE SET NULL`, so each row detaches and reverts to
+ *     being personal to whoever owned it. `loans` was the exception until migration
+ *     `0021`, which changed its cascade to `set null`; before that, deleting a
+ *     family silently destroyed its members' loan and EMI history.
+ *   - **Membership does not.** `family_members`, `family_invites` and
+ *     `family_activity_log` cascade, because a membership row without a family is
+ *     meaningless and an invite to a deleted family is a dead link.
+ *   - **The family row itself is hard-deleted.** There is nothing to soft-delete
+ *     for: `is_active` exists, but leaving a deactivated family behind means its
+ *     invite code stays reserved and its name stays taken in a way no screen
+ *     explains.
+ *
+ * Deliberately not a soft delete, and deliberately not reversible. The caller has
+ * to be the owner, not merely an admin: an admin can manage members and settings,
+ * but destroying the container everyone else's rows hang off is the owner's call.
+ *
+ * One consequence worth naming rather than hiding: a member who had family-scoped
+ * rows now owns them personally. Their dashboard total does not change, because it
+ * already included those rows, but the rows are no longer visible to the rest of
+ * the family, which no longer exists.
+ */
+export const deleteFamily = async (
+  userId: string,
+  familyId: string
+): Promise<{ id: string; deleted: true }> => {
+  const membership = await assertMember(userId, familyId);
+
+  if (membership.role !== 'owner') {
+    throw new ForbiddenError('Only the owner can delete a family');
+  }
+
+  /**
+   * The log entry and the delete are one transaction.
+   *
+   * The entry does not survive: `family_activity_log` cascades with the family, so
+   * the row is gone by the time the transaction commits. It is written anyway so the
+   * delete leaves a trace in a statement log and so the action is representable in
+   * the schema. A reader looking for this row afterwards will not find it, which is
+   * correct - there is no family left whose log it belongs to.
+   */
+  await db.transaction(async (tx) => {
+    await logFamilyActivity(tx, {
+      familyId,
+      actorId: userId,
+      action: 'family_deleted',
+      targetType: 'family',
+      targetId: familyId,
+    });
+
+    await tx.delete(families).where(eq(families.id, familyId));
+  });
+
+  return { id: familyId, deleted: true };
+};

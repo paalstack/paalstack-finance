@@ -1,127 +1,254 @@
 import { captureServerEvent } from '@/lib/analytics/posthog-server';
 import { logger } from '@/lib/utils/logger';
 
-import { resolvePlanFromPriceId } from './plans';
+import { resolvePlanFromRazorpayPlanId } from './plans';
 import {
   revertSubscriptionToFree,
-  upsertSubscriptionFromStripe,
-  type StripeSubscriptionSnapshot,
+  upsertSubscriptionFromRazorpay,
+  type RazorpaySubscriptionSnapshot,
 } from './subscriptions';
 
 import type { SubscriptionStatus } from '@/lib/db/schema/subscriptions';
-import type Stripe from 'stripe';
 
-/** Maps Stripe's subscription status vocabulary onto our narrower local enum. */
-const mapStatus = (status: Stripe.Subscription.Status): SubscriptionStatus => {
+/**
+ * The subscription entity as Razorpay actually sends it.
+ *
+ * Written out rather than imported because the SDK's type is the *request* shape
+ * for `subscriptions.create`, not the webhook payload. Several fields that matter
+ * here (`notes`, `plan_id`, `current_start`) are optional or absent there, so
+ * importing it would compile and then be wrong at runtime.
+ *
+ * Timestamps are Unix seconds and may be null. `current_start`/`current_end` are
+ * null until the mandate is authorised, which is exactly the window where a
+ * `subscription.authenticated` event arrives.
+ */
+export type RazorpaySubscriptionEntity = {
+  id: string;
+  plan_id: string;
+  status: string;
+  current_start: number | null;
+  current_end: number | null;
+  ended_at: number | null;
+  start_at: number | null;
+  quantity?: number;
+  notes?: Record<string, string> | unknown[];
+  customer_id?: string | null;
+};
+
+export type RazorpayWebhookPayload = {
+  event: string;
+  payload: {
+    subscription?: { entity: RazorpaySubscriptionEntity };
+    payment?: { entity: { amount?: number; currency?: string; id?: string } };
+  };
+};
+
+/**
+ * Maps Razorpay's subscription vocabulary onto our narrower local enum.
+ *
+ * The two are not the same set, and three of the mappings carry a decision:
+ *
+ *   - `created` and `authenticated` mean the customer has authorised the mandate
+ *     but the first charge may not have settled. Mapped to `trialing` rather than
+ *     `active` so `checkAiChatRateLimit` and anything else reading `status` alone
+ *     does not treat an unsettled mandate as a paying customer. The plan upgrade
+ *     happens on `activated` / `charged`.
+ *   - `pending` is a failed charge that Razorpay is still retrying → `past_due`.
+ *     Access continues while retries run, which is the point of a dunning window.
+ *   - `halted` means every retry was exhausted. There is no honest `past_due` here,
+ *     so it maps to `expired`; the caller downgrades the plan on this event rather
+ *     than leaving a dead card on a paid plan.
+ */
+const mapStatus = (status: string): SubscriptionStatus => {
   switch (status) {
     case 'active':
       return 'active';
-    case 'trialing':
+    case 'created':
+    case 'authenticated':
       return 'trialing';
-    case 'past_due':
-    case 'unpaid':
-    case 'paused':
+    case 'pending':
       return 'past_due';
-    case 'canceled':
-      return 'cancelled';
-    case 'incomplete_expired':
+    case 'halted':
+    case 'expired':
       return 'expired';
-    case 'incomplete':
+    case 'cancelled':
+      return 'cancelled';
+    case 'completed':
+      return 'expired';
+    default:
+      logger.warn('[billing/webhook] Unmapped Razorpay subscription status', { status });
       return 'past_due';
-    default: {
-      const unknownStatus: string = status;
-      logger.warn('[billing/webhook] Unmapped Stripe subscription status', {
-        status: unknownStatus,
-      });
-      return 'past_due';
-    }
   }
 };
 
-const resolveCustomerId = (customer: Stripe.Subscription['customer']): string =>
-  typeof customer === 'string' ? customer : customer.id;
+/** Razorpay sends Unix seconds; null and 0 both mean "not set". */
+const fromUnix = (value: number | null | undefined): Date | null =>
+  typeof value === 'number' && value > 0 ? new Date(value * 1000) : null;
 
 /**
- * Metadata (set at Checkout time via `subscription_data.metadata`) is the
- * primary way we tie a Stripe subscription back to a local user — Stripe has
- * no concept of our `userId` otherwise.
+ * Resolves which of our users a Razorpay subscription belongs to.
+ *
+ * `notes.userId` is set at creation (`createCheckout`) and Razorpay echoes it
+ * back. Razorpay can send `notes` as an empty array when nothing was set, so the
+ * shape is checked rather than assumed.
  */
-const resolveUserId = (subscription: Stripe.Subscription): string | null =>
-  subscription.metadata.userId ?? null;
+const resolveUserId = (entity: RazorpaySubscriptionEntity): string | null => {
+  const notes = entity.notes;
+  if (!notes || Array.isArray(notes)) return null;
+
+  const userId = notes.userId;
+  return typeof userId === 'string' && userId.length > 0 ? userId : null;
+};
 
 const buildSnapshot = (
   userId: string,
-  subscription: Stripe.Subscription
-): StripeSubscriptionSnapshot | null => {
-  const item = subscription.items.data[0];
-  if (!item) return null;
-
-  const resolved = resolvePlanFromPriceId(item.price.id);
+  entity: RazorpaySubscriptionEntity,
+  payment: { amount?: number; currency?: string } | undefined
+): RazorpaySubscriptionSnapshot | null => {
+  const resolved = resolvePlanFromRazorpayPlanId(entity.plan_id);
   if (!resolved) {
-    logger.warn('[billing/webhook] Subscription price does not match any known plan', {
-      priceId: item.price.id,
+    logger.warn('[billing/webhook] Subscription plan does not match any configured plan', {
+      planId: entity.plan_id,
     });
     return null;
   }
+
+  const status = mapStatus(entity.status);
 
   return {
     userId,
     plan: resolved.plan,
     billingCycle: resolved.billingCycle,
-    status: mapStatus(subscription.status),
-    providerCustomerId: resolveCustomerId(subscription.customer),
-    providerSubscriptionId: subscription.id,
-    priceAmount: (item.price.unit_amount ?? 0) / 100,
-    currency: item.price.currency.toUpperCase(),
-    currentPeriodStart: new Date(item.current_period_start * 1000),
-    currentPeriodEnd: new Date(item.current_period_end * 1000),
-    cancelAtPeriodEnd: subscription.cancel_at_period_end,
-    trialEndsAt: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
-    canceledAt: subscription.canceled_at ? new Date(subscription.canceled_at * 1000) : null,
+    status,
+    providerCustomerId: entity.customer_id ?? null,
+    providerSubscriptionId: entity.id,
+    /**
+     * The charged amount, when Razorpay includes a payment. Falls back to 0 rather
+     * than guessing from the plan, because a wrong number here is what a customer
+     * sees on a receipt. `priceAmount` is informational; nothing gates on it.
+     */
+    priceAmount: payment?.amount ? payment.amount / 100 : 0,
+    currency: (payment?.currency ?? 'INR').toUpperCase(),
+    currentPeriodStart: fromUnix(entity.current_start),
+    currentPeriodEnd: fromUnix(entity.current_end),
+    /**
+     * Razorpay has no `cancel_at_period_end` flag on the entity. A cancellation
+     * that takes effect at cycle end shows up as a scheduled change, and the
+     * subscription stays `active` until it fires — at which point
+     * `subscription.cancelled` arrives. So the flag is derived: a cancelled
+     * subscription that still has a future `current_end` is cancelling at period
+     * end; anything else is not pending cancellation.
+     */
+    cancelAtPeriodEnd:
+      status === 'cancelled' &&
+      entity.current_end !== null &&
+      entity.current_end * 1000 > Date.now(),
+    trialEndsAt: null,
+    canceledAt: status === 'cancelled' ? fromUnix(entity.ended_at) : null,
   };
 };
 
-const handleSubscriptionUpserted = async (subscription: Stripe.Subscription): Promise<void> => {
-  const userId = resolveUserId(subscription);
-  if (!userId) {
-    logger.error('[billing/webhook] Subscription event without a resolvable userId', {
-      subscriptionId: subscription.id,
+/**
+ * Events that grant or maintain paid access.
+ *
+ * `subscription.charged` is the renewal event and is included deliberately: a
+ * subscription can be `active` for a month without a `charged` event (the
+ * authorisation payment), and the period end only advances on a charge. Handling
+ * both keeps `currentPeriodEnd` honest, which is what the billing screen shows.
+ */
+const UPSERT_EVENTS = new Set([
+  'subscription.authenticated',
+  'subscription.activated',
+  'subscription.charged',
+  'subscription.updated',
+  'subscription.pending',
+]);
+
+const handleSubscriptionUpserted = async (payload: RazorpayWebhookPayload): Promise<void> => {
+  const entity = payload.payload.subscription?.entity;
+  if (!entity) {
+    logger.error('[billing/webhook] Subscription event without a subscription entity', {
+      event: payload.event,
     });
     return;
   }
 
-  const snapshot = buildSnapshot(userId, subscription);
+  const userId = resolveUserId(entity);
+  if (!userId) {
+    logger.error('[billing/webhook] Subscription event without a resolvable userId', {
+      subscriptionId: entity.id,
+    });
+    return;
+  }
+
+  const snapshot = buildSnapshot(userId, entity, payload.payload.payment?.entity);
   if (!snapshot) return;
 
-  await upsertSubscriptionFromStripe(snapshot);
+  await upsertSubscriptionFromRazorpay(snapshot);
 };
 
-const handleSubscriptionDeleted = async (subscription: Stripe.Subscription): Promise<void> => {
-  const userId = resolveUserId(subscription);
-  if (!userId) return;
+/**
+ * Events that end paid access.
+ *
+ * `halted` is in this list and is the one worth explaining: it means every retry
+ * on a failed charge was exhausted, so the card is dead. Keeping the user on a paid
+ * plan because the subscription was never formally cancelled would be granting
+ * paid access indefinitely for money that was never collected.
+ *
+ * `completed` is the natural end of a bounded subscription (all `total_count`
+ * cycles billed) and is also an ending, not a cancellation.
+ */
+const ENDING_EVENTS = new Set([
+  'subscription.cancelled',
+  'subscription.halted',
+  'subscription.completed',
+]);
+
+const handleSubscriptionEnded = async (payload: RazorpayWebhookPayload): Promise<void> => {
+  const entity = payload.payload.subscription?.entity;
+  if (!entity) return;
+
+  const userId = resolveUserId(entity);
+  if (!userId) {
+    logger.error('[billing/webhook] Ending event without a resolvable userId', {
+      subscriptionId: entity.id,
+      event: payload.event,
+    });
+    return;
+  }
 
   await revertSubscriptionToFree(userId);
+
   captureServerEvent(userId, 'subscription_cancelled', {
-    plan: subscription.metadata.plan ?? 'unknown',
+    plan: (entity.notes as Record<string, string> | undefined)?.plan ?? 'unknown',
+    reason: payload.event,
   });
 };
 
 /**
- * Dispatches a verified Stripe webhook event. Subscription lifecycle events
- * (`customer.subscription.*`) carry the full subscription object — Checkout
- * completion alone doesn't grant access, only the resulting subscription
- * event does, which is more reliable than trusting the client-side redirect.
+ * Dispatches a verified Razorpay webhook event.
+ *
+ * Verification happens in the route, before this is called: Razorpay signs the raw
+ * body with the webhook secret and the signature is the only proof the request came
+ * from them. Nothing here re-checks it, so this function must never be reachable
+ * from an unverified path.
+ *
+ * Unknown events are logged at debug and ignored rather than erroring. Razorpay
+ * retries any non-2xx response, and retrying an event we have decided not to handle
+ * produces nothing but noise.
  */
-export const handleStripeWebhookEvent = async (event: Stripe.Event): Promise<void> => {
-  switch (event.type) {
-    case 'customer.subscription.created':
-    case 'customer.subscription.updated':
-      await handleSubscriptionUpserted(event.data.object);
-      return;
-    case 'customer.subscription.deleted':
-      await handleSubscriptionDeleted(event.data.object);
-      return;
-    default:
-      logger.debug(`[billing/webhook] Ignoring unhandled event type: ${event.type}`);
+export const handleRazorpayWebhookEvent = async (
+  payload: RazorpayWebhookPayload
+): Promise<void> => {
+  if (UPSERT_EVENTS.has(payload.event)) {
+    await handleSubscriptionUpserted(payload);
+    return;
   }
+
+  if (ENDING_EVENTS.has(payload.event)) {
+    await handleSubscriptionEnded(payload);
+    return;
+  }
+
+  logger.debug(`[billing/webhook] Ignoring unhandled event type: ${payload.event}`);
 };

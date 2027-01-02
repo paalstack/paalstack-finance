@@ -3,18 +3,25 @@ import { type NextRequest } from 'next/server';
 import { apiError, apiSuccess } from '@/lib/api';
 import { readJsonBody } from '@/lib/api/body';
 import { requireAuth } from '@/lib/auth/session';
-import { createCheckoutSession, isBillingEnabled } from '@/lib/billing';
+import { createCheckout, isBillingEnabled } from '@/lib/billing';
 import { ExternalServiceError, UnauthorizedError, ValidationError } from '@/lib/utils/error';
 import { checkoutRequestSchema } from '@/lib/validations/billing';
 
-/** `docs/API_CONTRACT.md` §13.3 — returns a Stripe Checkout URL for a self-serve plan upgrade. */
+/**
+ * `docs/API_CONTRACT.md` §13.3 — starts a self-serve plan upgrade.
+ *
+ * Returns a handoff object rather than a redirect URL. Stripe Checkout was a
+ * hosted page you redirected to; Razorpay Checkout is a modal opened in our own
+ * page with a subscription id, so there is nowhere to redirect to and the client
+ * needs the id plus the public key to open it.
+ */
 export const POST = async (request: NextRequest) => {
   try {
     const { user, error } = await requireAuth();
     if (error || !user) throw new UnauthorizedError();
 
     if (!isBillingEnabled()) {
-      throw new ExternalServiceError('Stripe', 'Billing is not configured');
+      throw new ExternalServiceError('Razorpay', 'Billing is not configured');
     }
 
     const read = await readJsonBody(request);
@@ -23,12 +30,8 @@ export const POST = async (request: NextRequest) => {
     const parsed = checkoutRequestSchema.safeParse(body);
     if (!parsed.success) throw new ValidationError('Invalid checkout request', parsed.error.issues);
 
-    const { checkoutUrl } = await createCheckoutSession(
-      user.id,
-      parsed.data.plan,
-      parsed.data.billingCycle
-    );
-    return apiSuccess({ checkoutUrl });
+    const handoff = await createCheckout(user.id, parsed.data.plan, parsed.data.billingCycle);
+    return apiSuccess(handoff);
   } catch (err) {
     return apiError(err);
   }

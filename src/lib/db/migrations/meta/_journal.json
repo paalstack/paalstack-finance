@@ -148,6 +148,20 @@
       "when": 1798868781526,
       "tag": "0020_revoke_anon_execute_on_rls_helpers",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798870483331,
+      "tag": "0021_loans_family_id_set_null",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798870499022,
+      "tag": "0022_family_deleted_activity_action",
+      "breakpoints": true
     }
   ]
 }

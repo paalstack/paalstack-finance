@@ -36,6 +36,13 @@ const ACTION_LABELS: Record<FamilyActivityAction, (entry: FamilyActivityLogEntry
     const email = (e.metadata?.email as string | null) ?? 'someone';
     return `${e.actorName ?? 'Someone'} resent the invitation to ${email}`;
   },
+  /**
+   * Unreachable in practice: the log row cascades away with the family in the same
+   * transaction that writes it. The label exists because the map is keyed on the
+   * enum, so a missing entry is a compile error - which is the behaviour that makes
+   * adding a new action impossible to forget.
+   */
+  family_deleted: (e) => `${e.actorName ?? 'Someone'} deleted this family`,
 };
 
 const ACTION_DOT: Partial<Record<FamilyActivityAction, string>> = {

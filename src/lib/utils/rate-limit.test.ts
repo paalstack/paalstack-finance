@@ -14,12 +14,21 @@ import { checkRateLimit, formatRetryAfter } from './rate-limit';
  *
  * `RATE_LIMIT_TEST_DATABASE_URL` points at a throwaway instance. The suite is
  * skipped rather than failed when it is unset, so a checkout without a database
- * still runs the rest of the unit tests; CI sets it. It is deliberately a
- * different variable from `DATABASE_URL` so this can never touch the app's
- * database by inheriting an env file.
+ * still runs the rest of the unit tests. It is deliberately a different variable
+ * from `DATABASE_URL` so this can never touch the app's database by inheriting an
+ * env file.
  *
- * Setup: `docker run -d --name pf-ratelimit-pg -e POSTGRES_PASSWORD=test
- * -e POSTGRES_DB=ratelimit -p 55432:5432 postgres:16-alpine`
+ * That skip is also the trap it caused: this comment claimed "CI sets it" for as
+ * long as the suite existed, and CI did not. The job ran green while the ten
+ * parallel calls test below never executed. CI now provisions a Postgres service,
+ * migrates it, and asserts this file's skip count is zero, so the claim is
+ * enforced rather than written down.
+ *
+ * Setup, the same three commands CI runs:
+ *   docker run -d --name pf-ci-pg -e POSTGRES_PASSWORD=test \
+ *     -e POSTGRES_DB=ratelimit -p 55432:5432 postgres:16-alpine
+ *   psql "$URL" -v ON_ERROR_STOP=1 -q -f scripts/ci-db-bootstrap.sql
+ *   DATABASE_URL="$URL" pnpm db:migrate
  */
 const url = process.env.RATE_LIMIT_TEST_DATABASE_URL;
 

@@ -37,7 +37,20 @@ export const loans = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => profiles.id, { onDelete: 'cascade' }),
-    familyId: uuid('family_id').references(() => families.id, { onDelete: 'cascade' }),
+    /**
+     * `set null`, not `cascade`.
+     *
+     * Every other family-scoped table detaches on family delete: a transaction, a
+     * budget, an account or an AI conversation survives with `family_id = null` and
+     * reverts to being personal. `loans` was the one exception, so deleting a family
+     * destroyed its members' loan and EMI history while leaving their transactions
+     * intact - the worst of both, because the loan is the record that proves what
+     * was borrowed.
+     *
+     * A family is a sharing container, not the owner of anybody's financial history.
+     * Nothing about deleting the container should delete the history.
+     */
+    familyId: uuid('family_id').references(() => families.id, { onDelete: 'set null' }),
     accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
     lender: text('lender').notNull(),
     type: loanTypeEnum('type').notNull().default('personal'),

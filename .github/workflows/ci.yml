@@ -54,6 +54,36 @@ jobs:
   test:
     name: Unit tests
     runs-on: ubuntu-latest
+    # The SQL suites need a real Postgres, not a mock: the limiter is a table with
+    # an upsert, and the cursor suites walk real rows. Without this service those
+    # 27 tests skip, which is how they ran until now — a green job that had never
+    # executed the ten-parallel-calls test the limiter rewrite exists to pass.
+    #
+    # The health options are not decoration. Postgres starts accepting TCP before
+    # it accepts queries, and drizzle-kit races that window with a connection
+    # error that reads like a wrong password.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: ratelimit
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    # Two names, one database. The limiter and cursor suites read
+    # `RATE_LIMIT_TEST_DATABASE_URL`; the cross-tenant and write-path integration
+    # tests read `TEST_DATABASE_URL`. Both exist because they were written months
+    # apart, and consolidating them is a refactor, not a fix — the point here is
+    # that neither family skips. Setting both is one line cheaper than renaming
+    # four files' worth of variable references in the same commit that changes CI.
+    env:
+      RATE_LIMIT_TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:55432/ratelimit
+      TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:55432/ratelimit
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -62,6 +92,50 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+
+      # The bare image has no `authenticated` role and no `auth.uid()`, both of
+      # which every RLS policy needs. This adds them, then the real migration
+      # chain builds the schema. Migrating rather than loading a dump means the
+      # tests run against the same DDL production has, so a migration that cannot
+      # apply fails here instead of at deploy time.
+      - name: Create the Supabase roles and auth stubs
+        run: psql "$RATE_LIMIT_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/ci-db-bootstrap.sql
+
+      - name: Apply migrations
+        run: pnpm db:migrate
+        env:
+          DATABASE_URL: ${{ env.RATE_LIMIT_TEST_DATABASE_URL }}
+
+      # A skipped suite is the failure mode this whole job exists to prevent, so
+      # the count is asserted rather than trusted. `passWithNoTests` is on in
+      # vitest.config.ts, and a database that failed to start would otherwise
+      # turn 27 real tests into 27 quiet skips and still exit 0.
+      - name: Confirm the SQL suites actually ran
+        run: |
+          pnpm exec vitest run \
+            src/lib/utils/rate-limit.test.ts \
+            src/lib/api/rate-limit.test.ts \
+            src/lib/api/list-cursor.test.ts \
+            src/lib/api/budget-progress.test.ts \
+            src/lib/actions/_shared/cross-tenant.integration.test.ts \
+            src/lib/actions/_shared/write-path.integration.test.ts \
+            --reporter=json --outputFile=/tmp/sql-suites.json > /dev/null
+          python3 - <<'EOF'
+          import json, sys
+
+          report = json.load(open('/tmp/sql-suites.json'))
+          skipped = report.get('numPendingTests', 0)
+          passed = report.get('numPassedTests', 0)
+
+          print(f'SQL suites: {passed} passed, {skipped} skipped')
+          if skipped:
+              print('::error::SQL tests skipped. The test database or the migration step failed.')
+              sys.exit(1)
+          if passed == 0:
+              print('::error::No SQL tests ran at all.')
+              sys.exit(1)
+          EOF
+
       - run: pnpm test:coverage
       - uses: actions/upload-artifact@v4
         if: always()

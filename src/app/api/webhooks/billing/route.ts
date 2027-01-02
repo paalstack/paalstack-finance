@@ -1,46 +1,87 @@
 import { type NextRequest, NextResponse } from 'next/server';
 
-import { getStripeClient, handleStripeWebhookEvent, isBillingEnabled } from '@/lib/billing';
+import { handleRazorpayWebhookEvent, isBillingEnabled, logSignatureRejection } from '@/lib/billing';
+import { verifyWebhookSignature } from '@/lib/billing/signature';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/utils/logger';
 
 export const runtime = 'nodejs';
 
 /**
- * `docs/API_CONTRACT.md` §13.5 — server-to-server Stripe webhook. Verified
- * via the `stripe-signature` header against `STRIPE_WEBHOOK_SECRET`, never
- * via a Supabase session (Stripe has no user session to send).
+ * `docs/API_CONTRACT.md` §13.6 — server-to-server Razorpay webhook.
  *
- * Reads the raw body via `request.text()` — signature verification fails on
- * a re-serialized/parsed body, so this must run before any `request.json()`.
+ * Not user-authenticated: Razorpay has no session to send. Authenticity comes from
+ * the `X-Razorpay-Signature` header, an HMAC-SHA256 of the **raw** body keyed with
+ * `RAZORPAY_WEBHOOK_SECRET`.
+ *
+ * The body is read with `request.text()` and passed to the verifier as a string.
+ * This is the one detail that breaks most Razorpay integrations: `request.json()`
+ * followed by `JSON.stringify` re-serialises the body (key order, whitespace,
+ * unicode escaping) and the signature never matches. Nothing in this file may parse
+ * the body before it is verified, which is why the parse happens after.
+ *
+ * `maxDuration` is raised because a burst of subscription events after a payment
+ * failure is handled one request at a time, and the default is not enough to drain
+ * a backlog of retries.
  */
+export const maxDuration = 60;
+export const dynamic = 'force-dynamic';
+
 export const POST = async (request: NextRequest) => {
-  if (!isBillingEnabled() || !env.STRIPE_WEBHOOK_SECRET) {
+  if (!isBillingEnabled() || !env.RAZORPAY_WEBHOOK_SECRET) {
+    /**
+     * 503, not 400. A missing secret is our misconfiguration; answering 400 would
+     * tell Razorpay the payload was bad and it would stop retrying events that
+     * become processable the moment the env is fixed.
+     */
     return NextResponse.json({ error: 'Billing is not configured' }, { status: 503 });
   }
 
-  const signature = request.headers.get('stripe-signature');
-  if (!signature) {
-    return NextResponse.json({ error: 'Missing stripe-signature header' }, { status: 400 });
-  }
-
+  const signature = request.headers.get('x-razorpay-signature');
   const rawBody = await request.text();
 
+  if (!signature) {
+    logSignatureRejection({
+      hasSignature: false,
+      bodyLength: rawBody.length,
+      secretConfigured: true,
+    });
+    return NextResponse.json({ error: 'Missing x-razorpay-signature header' }, { status: 400 });
+  }
+
+  const valid = verifyWebhookSignature({
+    rawBody,
+    signature,
+    secret: env.RAZORPAY_WEBHOOK_SECRET,
+  });
+
+  if (!valid) {
+    logSignatureRejection({
+      hasSignature: true,
+      bodyLength: rawBody.length,
+      secretConfigured: true,
+    });
+    return NextResponse.json({ error: 'Signature verification failed' }, { status: 400 });
+  }
+
   try {
-    const stripe = getStripeClient();
-    const event = await stripe.webhooks.constructEventAsync(
-      rawBody,
-      signature,
-      env.STRIPE_WEBHOOK_SECRET
-    );
+    const payload = JSON.parse(rawBody) as unknown;
+    await handleRazorpayWebhookEvent(payload as never);
 
-    await handleStripeWebhookEvent(event);
-
+    /**
+     * Always 200 once the signature verified, even for an event we ignored.
+     * Razorpay retries any non-2xx, so returning 404 for an unhandled type would
+     * produce a retry loop for events we have deliberately chosen not to act on.
+     */
     return NextResponse.json({ received: true });
   } catch (err) {
-    logger.error('[webhooks/billing] Signature verification or handling failed', {
+    /**
+     * A handler failure is a 500 on purpose: it means we could not apply a verified
+     * event, which is exactly the case where a Razorpay retry is the right outcome.
+     */
+    logger.error('[webhooks/billing] Verified event could not be handled', {
       error: err instanceof Error ? err.message : err,
     });
-    return NextResponse.json({ error: 'Webhook processing failed' }, { status: 400 });
+    return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 });
   }
 };

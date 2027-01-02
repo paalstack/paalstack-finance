@@ -18,9 +18,13 @@ import { useState } from 'react';
 import { LoadingState, PageHeader } from '@/components/ui';
 import { subscriptionQueryKeys, useSubscription } from '@/hooks/queries';
 import { track } from '@/lib/analytics';
+import { PLAN_DISPLAY } from '@/lib/billing/plan-display';
 
+import { InvoiceList } from './invoice-list';
 import { PlanCard } from './plan-card';
+import { openRazorpayCheckout } from './razorpay-checkout';
 
+import type { CheckoutHandoff } from '@/lib/billing/checkout';
 import type { SubscriptionBillingCycle, SubscriptionPlan } from '@/lib/db/schema/subscriptions';
 import type { ApiResponse } from '@/types';
 
@@ -45,44 +49,93 @@ export const BillingView = () => {
   const refetchSubscription = () =>
     queryClient.invalidateQueries({ queryKey: subscriptionQueryKeys.mine() });
 
-  const redirectTo = async (endpoint: string, body?: unknown): Promise<void> => {
-    setIsBusy(true);
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        ...(body
-          ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-          : {}),
-      });
-      const parsed = (await response.json()) as ApiResponse<{
-        checkoutUrl?: string;
-        portalUrl?: string;
-      }>;
-      if (!parsed.success) {
-        toast.error(parsed.error.message);
-        return;
-      }
-      window.location.href =
-        parsed.data.checkoutUrl ?? parsed.data.portalUrl ?? '/settings/billing';
-    } catch {
-      toast.error('Something went wrong. Please try again.');
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleSelectPlan = (plan: SubscriptionPlan) => {
+  /**
+   * The plan upgrade, start to finish.
+   *
+   * Three steps that used to be one redirect:
+   *
+   *   1. ask the server to create a Razorpay subscription and hand back its id,
+   *   2. open the Checkout modal, where the customer authorises the mandate,
+   *   3. post the signed triple back so the server can verify it and upgrade.
+   *
+   * Step 3 is not what grants access — the webhook is — but it is what lets this
+   * screen show the new plan without waiting for webhook delivery. Both paths write
+   * the same resolved state, so whichever lands first wins.
+   *
+   * A dismissed modal returns `null` and is treated as a no-op, not an error: the
+   * customer changed their mind, and nothing was charged.
+   */
+  const handleSelectPlan = async (plan: SubscriptionPlan) => {
     if (plan === 'enterprise') {
       window.location.href = `mailto:${SALES_EMAIL}?subject=Enterprise plan enquiry`;
       return;
     }
+
+    /**
+     * `free` is not purchasable — there is nothing to check out. Downgrading is
+     * done by cancelling the paid subscription, which lets it lapse to free at
+     * period end, so this is a no-op rather than an error the customer can act on.
+     */
     if (plan === 'free') return;
 
-    track('checkout_started', { plan, billingCycle });
-    void redirectTo('/api/subscriptions/checkout', { plan, billingCycle });
-  };
+    setIsBusy(true);
+    try {
+      const startResponse = await fetch('/api/subscriptions/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan, billingCycle }),
+      });
+      const started = (await startResponse.json()) as ApiResponse<CheckoutHandoff>;
 
-  const handleManageBilling = () => void redirectTo('/api/subscriptions/portal');
+      if (!started.success) {
+        toast.error(started.error.message);
+        return;
+      }
+
+      track('checkout_started', { plan, billingCycle });
+
+      const result = await openRazorpayCheckout(started.data, PLAN_DISPLAY[plan].name);
+      if (!result) return;
+
+      const verifyResponse = await fetch('/api/subscriptions/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          razorpayPaymentId: result.razorpay_payment_id,
+          razorpaySubscriptionId: result.razorpay_subscription_id,
+          razorpaySignature: result.razorpay_signature,
+        }),
+      });
+      const verified = (await verifyResponse.json()) as ApiResponse<{
+        applied: boolean;
+        status?: string;
+      }>;
+
+      if (!verified.success) {
+        toast.error(verified.error.message);
+        return;
+      }
+
+      /**
+       * `applied: false` means the mandate is authorised but not yet active. The
+       * webhook will settle it, so the message says what is happening rather than
+       * claiming a failure or a success.
+       */
+      if (!verified.data.applied) {
+        toast.info('Payment received. Your plan will activate in a moment.');
+      } else {
+        toast.success(`You are on the ${PLAN_DISPLAY[plan].name} plan.`);
+      }
+
+      await refetchSubscription();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
 
   const handleCancel = async () => {
     setIsBusy(true);
@@ -104,22 +157,13 @@ export const BillingView = () => {
 
   return (
     <Box className="flex flex-1 flex-col overflow-y-auto">
-      <PageHeader title="Billing" description="Manage your plan, payment method, and invoices" />
+      <PageHeader title="Billing" description="Manage your plan and see your invoices" />
 
       <Box className="space-y-6 p-6">
         {isLoading || !subscription ? (
           <LoadingState label="Loading subscription…" />
         ) : (
-          <Card
-            header={{ title: 'Current subscription' }}
-            action={
-              subscription.plan !== 'free' ? (
-                <Button variant="outline" size="sm" disabled={isBusy} onClick={handleManageBilling}>
-                  Manage billing
-                </Button>
-              ) : undefined
-            }
-          >
+          <Card header={{ title: 'Current subscription' }}>
             <VStack className="gap-1.5">
               <Text className="text-sm">
                 Plan: <span className="font-semibold">{subscription.plan}</span> (
@@ -168,10 +212,22 @@ export const BillingView = () => {
               currentPlan={subscription?.plan ?? 'free'}
               isCurrentPeriodCancelling={Boolean(subscription?.cancelAtPeriodEnd)}
               isBusy={isBusy}
-              onSelect={handleSelectPlan}
+              onSelect={(selected) => void handleSelectPlan(selected)}
             />
           ))}
         </Grid>
+
+        {/*
+          Invoices replace the Stripe Customer Portal. Razorpay has no
+          customer-facing portal, so the history is rendered here and each row links
+          to Razorpay's hosted invoice page for the PDF. Card updates are not offered
+          because there is no API for them on a live mandate - see PRD 3.14.
+        */}
+        {subscription && subscription.plan !== 'free' && (
+          <Card header={{ title: 'Invoices' }}>
+            <InvoiceList />
+          </Card>
+        )}
       </Box>
     </Box>
   );
