@@ -68,21 +68,46 @@ export const verifyCheckoutSignature = ({
   subscriptionId,
   signature,
   secret,
+  previousSecret,
 }: {
   paymentId: string;
   subscriptionId: string;
   signature: string;
   secret: string;
+  /**
+   * The outgoing secret during a rotation, when one is configured.
+   *
+   * Razorpay's rotation can keep both secrets valid for 24 hours, and it signs
+   * with whichever is primary at the moment of the payment. A deployment holding
+   * only the new secret rejects genuine callbacks for as long as the old one is
+   * still in play. That is not hypothetical: it happened on 2027-01-02, and the
+   * callback arrived with a signature this code could not reproduce.
+   */
+  previousSecret?: string;
 }): boolean => {
-  const expected = createHmac('sha256', secret)
-    .update(`${paymentId}|${subscriptionId}`)
-    .digest('hex');
+  const matches = (candidate: string): boolean => {
+    const expected = createHmac('sha256', candidate)
+      .update(`${paymentId}|${subscriptionId}`)
+      .digest('hex');
 
-  const expectedBuffer = Buffer.from(expected, 'utf8');
-  const actualBuffer = Buffer.from(signature, 'utf8');
+    const expectedBuffer = Buffer.from(expected, 'utf8');
+    const actualBuffer = Buffer.from(signature, 'utf8');
 
-  if (expectedBuffer.length !== actualBuffer.length) return false;
-  return timingSafeEqual(expectedBuffer, actualBuffer);
+    if (expectedBuffer.length !== actualBuffer.length) return false;
+    return timingSafeEqual(expectedBuffer, actualBuffer);
+  };
+
+  if (matches(secret)) return true;
+
+  /**
+   * Only checked when the primary fails, so the common path costs one HMAC. An
+   * empty or identical `previousSecret` is skipped rather than tried, because
+   * comparing a secret against itself tells us nothing and logging it twice is
+   * just noise.
+   */
+  if (previousSecret && previousSecret !== secret) return matches(previousSecret);
+
+  return false;
 };
 
 /**

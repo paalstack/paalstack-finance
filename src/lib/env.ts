@@ -59,6 +59,17 @@ export const env = createEnv({
     // is then created against it. So these are plan ids (`plan_...`), not prices.
     RAZORPAY_KEY_ID: z.string().min(1).optional(),
     RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
+    /**
+     * The outgoing secret during a Razorpay key rotation.
+     *
+     * Razorpay keeps both secrets valid for up to 24 hours when you rotate with
+     * the "in 24 hours" option, and it signs Checkout callbacks with whichever
+     * secret is currently primary. Holding only one means a rotation silently
+     * breaks the browser callback until the new secret is pasted in, which is
+     * exactly what happened on 2027-01-02: the callback carried a valid
+     * signature that this deployment could not verify.
+     */
+    RAZORPAY_KEY_SECRET_PREVIOUS: z.string().min(1).optional(),
     RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
     RAZORPAY_PLAN_PRO_MONTHLY: z.string().min(1).optional(),
     RAZORPAY_PLAN_PRO_YEARLY: z.string().min(1).optional(),
@@ -109,6 +120,7 @@ export const env = createEnv({
     POSTHOG_HOST: process.env.POSTHOG_HOST,
     RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
     RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
+    RAZORPAY_KEY_SECRET_PREVIOUS: process.env.RAZORPAY_KEY_SECRET_PREVIOUS,
     RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
     RAZORPAY_PLAN_PRO_MONTHLY: process.env.RAZORPAY_PLAN_PRO_MONTHLY,
     RAZORPAY_PLAN_PRO_YEARLY: process.env.RAZORPAY_PLAN_PRO_YEARLY,

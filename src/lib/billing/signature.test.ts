@@ -123,4 +123,69 @@ describe('verifyCheckoutSignature', () => {
       })
     ).toBe(false);
   });
+
+  /**
+   * Rotation, which is a real window rather than an edge case.
+   *
+   * Razorpay can keep two secrets valid for 24 hours and signs with whichever is
+   * primary. A deployment that has been handed the new secret but is still inside
+   * that window rejects genuine callbacks it should accept. Found on 2027-01-02
+   * when a real payment's callback arrived with a signature this code could not
+   * reproduce against the secret it held.
+   */
+  describe('during a secret rotation', () => {
+    const oldSecret = 'previous_secret_value';
+
+    it('accepts a callback signed with the outgoing secret', () => {
+      expect(
+        verifyCheckoutSignature({
+          paymentId,
+          subscriptionId,
+          signature: sign(message, oldSecret),
+          secret: KEY_SECRET,
+          previousSecret: oldSecret,
+        })
+      ).toBe(true);
+    });
+
+    it('accepts a callback signed with the current secret', () => {
+      expect(
+        verifyCheckoutSignature({
+          paymentId,
+          subscriptionId,
+          signature: sign(message, KEY_SECRET),
+          secret: KEY_SECRET,
+          previousSecret: oldSecret,
+        })
+      ).toBe(true);
+    });
+
+    it('still rejects a signature from neither secret', () => {
+      /**
+       * Accepting two secrets must not become accepting anything. This is the
+       * assertion that keeps the fallback from weakening the check.
+       */
+      expect(
+        verifyCheckoutSignature({
+          paymentId,
+          subscriptionId,
+          signature: sign(message, 'some_third_secret'),
+          secret: KEY_SECRET,
+          previousSecret: oldSecret,
+        })
+      ).toBe(false);
+    });
+
+    it('ignores a previousSecret that equals the current one', () => {
+      expect(
+        verifyCheckoutSignature({
+          paymentId,
+          subscriptionId,
+          signature: sign(message, 'nope'),
+          secret: KEY_SECRET,
+          previousSecret: KEY_SECRET,
+        })
+      ).toBe(false);
+    });
+  });
 });

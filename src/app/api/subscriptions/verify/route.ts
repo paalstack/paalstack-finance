@@ -49,6 +49,12 @@ export const POST = async (request: NextRequest) => {
       subscriptionId: razorpaySubscriptionId,
       signature: razorpaySignature,
       secret: env.RAZORPAY_KEY_SECRET,
+      /**
+       * Present only mid-rotation. Razorpay signs with whichever secret is
+       * primary, so a deployment that has been given the new secret but not yet
+       * retired the old one must accept both.
+       */
+      previousSecret: env.RAZORPAY_KEY_SECRET_PREVIOUS,
     });
 
     /**
