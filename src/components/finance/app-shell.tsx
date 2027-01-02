@@ -33,6 +33,7 @@ const NAV_ITEMS = [
   { href: '/reports', label: 'Reports' },
   { href: '/settings/family', label: 'Family' },
   { href: '/settings/cashflow', label: 'Guardian' },
+  { href: '/settings/data', label: 'Your data' },
   { href: '/settings/assistant', label: 'Assistant' },
   { href: '/settings/billing', label: 'Billing' },
 ] as const;
