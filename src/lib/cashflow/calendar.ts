@@ -215,8 +215,24 @@ export const buildCalendarMonth = ({
     const lastDay = new Date(year, monthNumber, 0).getDate();
     const due = `${month}-${String(Math.min(anchorDay, lastDay)).padStart(2, '0')}`;
 
-    if (due < loan.startDate || due > loan.dueDate) continue;
-    if (loan.dueDate < today && due < today) continue;
+    if (due < loan.startDate) continue;
+
+    /**
+     * A past `due_date` does not close an active loan.
+     *
+     * This was wrong, and a real row proved it. The seeded home loan carries
+     * `due_date = 2026-08-05` - a number typed once at setup and never revisited - while
+     * the loan is still `active` with an 18,500 EMI leaving the account every month.
+     * `due > loan.dueDate` dropped every future EMI for it, so the calendar said January
+     * was empty while the forecast, reading the same row through a different helper,
+     * correctly said 18,500 was due on the 5th.
+     *
+     * Two surfaces disagreeing about the same debit in one conversation is worse than
+     * either being wrong on its own: it is the app contradicting itself about somebody's
+     * money. The rule is now the same one `nextEmiDate` uses - a future `due_date` bounds
+     * the schedule, a past one does not.
+     */
+    if (loan.dueDate >= today && due > loan.dueDate) continue;
 
     entries.push({
       id: `loan:${loan.id}:${due}`,

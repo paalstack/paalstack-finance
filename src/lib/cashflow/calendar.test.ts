@@ -12,6 +12,7 @@ import {
   type RecurringSource,
 } from './calendar';
 import { toMinor } from './money';
+import { nextEmiDate } from './obligations';
 
 type Minor = number;
 
@@ -214,13 +215,21 @@ describe('buildCalendarMonth', () => {
     expect(calendar.entries).toHaveLength(10);
   });
 
-  it('leaves out a loan whose final due date is behind us', () => {
+  it('keeps an active loan whose final due date is behind us, which was the bug', () => {
+    /**
+     * This test asserted the opposite and was wrong. A `due_date` in the past is a
+     * number the user typed once at setup and never revisited; an `active` loan with an
+     * EMI is the stronger signal. Dropping the row made the calendar report an empty
+     * month while the forecast reported the EMI, so the app contradicted itself about
+     * one debit. See the regression block at the end of this file.
+     */
     const calendar = build({
       recurring: [],
       loans: [loan({ dueDate: '2026-12-10' })],
     });
 
-    expect(calendar.entries).toHaveLength(0);
+    expect(calendar.entries).toHaveLength(1);
+    expect(calendar.entries[0]?.kind).toBe('emi');
   });
 
   it('does not show an EMI before the loan started', () => {
@@ -292,5 +301,76 @@ describe('month helpers', () => {
     expect(shiftMonth('2027-01', -1)).toBe('2026-12');
     expect(shiftMonth('2026-12', 1)).toBe('2027-01');
     expect(shiftMonth('2027-06', 6)).toBe('2027-12');
+  });
+});
+
+/**
+ * Regression: a loan whose stated final due date has passed.
+ *
+ * The seeded home loan is `active` with an 18,500 EMI and a `due_date` of 2026-08-05.
+ * `due > loan.dueDate` dropped every future EMI for it, so the calendar reported an
+ * empty month while the forecast - reading the same row through `nextEmiDate` -
+ * correctly reported 18,500 due on the 5th. The app contradicting itself about one
+ * debit is the worst version of this bug, because whichever number the user reads first
+ * is the one they will act on.
+ *
+ * The rule is the same one the forecast already uses: a future due date bounds the
+ * schedule, a past one does not, because `active` is the stronger signal and `due_date`
+ * is a number typed once at setup and never revisited.
+ */
+describe('a loan past its stated due date', () => {
+  const overdueLoan = {
+    id: 'loan-1',
+    lender: 'HDFC Bank',
+    type: 'home' as const,
+    status: 'active' as const,
+    emiAmount: '18500.00',
+    currency: 'INR',
+    startDate: '2024-01-05',
+    dueDate: '2026-08-05',
+    accountId: 'acct-1',
+  };
+
+  it('still appears in a month after that date, because the loan is active', () => {
+    const calendar = buildCalendarMonth({
+      month: '2027-01',
+      today: '2027-01-02',
+      recurring: [],
+      loans: [overdueLoan],
+    });
+
+    expect(calendar.entries).toHaveLength(1);
+    expect(calendar.entries[0]?.dueDate).toBe('2027-01-05');
+    expect(calendar.entries[0]?.amount).toBe(1850000);
+  });
+
+  it('agrees with the forecast about the same debit', () => {
+    /**
+     * The two surfaces have to name the same date and the same amount. Asserting them
+     * against each other is the point: the bug was not that either was unreadable, it
+     * was that they disagreed.
+     */
+    const calendar = buildCalendarMonth({
+      month: '2027-01',
+      today: '2027-01-02',
+      recurring: [],
+      loans: [overdueLoan],
+    });
+
+    expect(
+      nextEmiDate({ today: '2027-01-02', startDate: '2024-01-05', dueDate: '2026-08-05' })
+    ).toBe(calendar.entries[0]?.dueDate);
+  });
+
+  it('still stops a loan whose future due date precedes the instalment', () => {
+    const calendar = buildCalendarMonth({
+      month: '2027-01',
+      today: '2027-01-02',
+      recurring: [],
+      loans: [{ ...overdueLoan, dueDate: '2027-01-03' }],
+    });
+
+    // The 5th is past the loan's real end on the 3rd, so nothing is due.
+    expect(calendar.entries).toHaveLength(0);
   });
 });
