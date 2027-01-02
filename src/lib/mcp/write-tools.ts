@@ -176,7 +176,7 @@ export const createWriteTools = (principal: McpPrincipal): FinanceTool[] => [
       assertScope(principal, 'write');
 
       // ── 2. rate limit, so a retry loop cannot flood the ledger ──────────
-      const retryAfter = consumeRateLimit(principal.userId, 'write');
+      const retryAfter = await consumeRateLimit(principal.userId, 'write');
       if (retryAfter !== null) {
         throw new ValidationError(
           `Too many writes from this token. Try again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`

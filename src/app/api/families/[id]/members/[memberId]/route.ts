@@ -1,8 +1,8 @@
 import { authenticateRequest, withUser } from '@/lib/api/auth';
+import { readJsonBody } from '@/lib/api/body';
 import { removeMember, updateMemberRole } from '@/lib/api/families';
 import { enforceRateLimit } from '@/lib/api/rate-limit';
-import { failure, handleRouteError, ok } from '@/lib/api/respond';
-import { ERROR_CODES } from '@/lib/utils/error';
+import { handleRouteError, ok } from '@/lib/api/respond';
 
 type Context = { params: Promise<{ id: string; memberId: string }> };
 
@@ -17,17 +17,14 @@ export const PATCH = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'write');
+  const limited = await enforceRateLimit(auth.user.id, 'write');
   if (limited) return limited;
 
   const { id, memberId } = await context.params;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return failure(400, ERROR_CODES.VALIDATION_ERROR, 'Request body must be valid JSON');
-  }
+  const read = await readJsonBody(request);
+  if (!read.ok) return read.response;
+  const body = read.body;
 
   try {
     return ok(
@@ -50,7 +47,7 @@ export const DELETE = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'write');
+  const limited = await enforceRateLimit(auth.user.id, 'write');
   if (limited) return limited;
 
   const { id, memberId } = await context.params;

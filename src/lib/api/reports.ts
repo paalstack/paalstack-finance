@@ -260,34 +260,71 @@ export const budgetProgress = async (userId: string): Promise<BudgetProgress[]> 
     .from(budgets)
     .where(and(eq(budgets.userId, userId), eq(budgets.isActive, true)));
 
-  return Promise.all(
-    active.map(async (budget) => {
-      const window = getBudgetPeriodRange(budget.period, budget.startDate, budget.endDate);
-      const from = toISODateString(window.from);
-      const to = toISODateString(window.to);
+  if (active.length === 0) return [];
 
-      const byCategory = await spendingByCategory(userId, from, to);
-      const spent = roundCurrency(
-        sumAmounts(
-          budget.categoryId
-            ? byCategory.filter((c) => c.categoryId === budget.categoryId).map((c) => c.amount)
-            : byCategory.map((c) => c.amount)
-        )
-      );
+  /**
+   * One aggregate for every budget's window, not one per budget.
+   *
+   * The old shape called `spendingByCategory` inside the `map`, so five budgets
+   * ran five aggregates and each of those re-resolved `readableFamilyIds` — about
+   * twelve round trips for one screen, and `get_budget_status` is a tool an agent
+   * calls repeatedly. The fix is to group budgets by the window they need and
+   * query each distinct window once. Budgets on the same period share one window
+   * in the common case (several monthly budgets), so this is usually one query.
+   *
+   * The windows are still resolved by `getBudgetPeriodRange`, the same helper the
+   * AI tools use, so this did not change what "this month" means — only how many
+   * times it is asked.
+   */
+  /**
+   * The budget and its window travel together.
+   *
+   * An earlier version kept two parallel arrays and paired them by index, which
+   * needed a `windows[index]!` to satisfy the compiler. A non-null assertion there
+   * would have hidden a real desynchronisation behind a lie, so the pairing is in
+   * the data instead: one array of pairs cannot drift from itself.
+   */
+  const planned = active.map((budget) => {
+    const range = getBudgetPeriodRange(budget.period, budget.startDate, budget.endDate);
+    const window = { from: toISODateString(range.from), to: toISODateString(range.to) };
+    return { budget, window, key: `${window.from}|${window.to}` };
+  });
 
-      const limit = parseFloat(budget.amount);
+  const distinctKeys = [...new Set(planned.map((entry) => entry.key))];
 
-      return {
-        budgetId: budget.id,
-        name: budget.name,
-        limit,
-        spent,
-        remaining: roundCurrency(Math.max(0, limit - spent)),
-        percentUsed: limit > 0 ? roundCurrency((spent / limit) * 100) : 0,
-        currency: budget.currency,
-        period: budget.period,
-        isOverBudget: spent > limit,
-      };
+  /** One spend-by-category result per distinct window. */
+  const byWindow = new Map<string, SpendingByCategory[]>();
+  await Promise.all(
+    distinctKeys.map(async (key) => {
+      const first = planned.find((entry) => entry.key === key);
+      if (!first) return;
+      byWindow.set(key, await spendingByCategory(userId, first.window.from, first.window.to));
     })
   );
+
+  return planned.map(({ budget, key }) => {
+    const byCategory = byWindow.get(key) ?? [];
+
+    const spent = roundCurrency(
+      sumAmounts(
+        budget.categoryId
+          ? byCategory.filter((c) => c.categoryId === budget.categoryId).map((c) => c.amount)
+          : byCategory.map((c) => c.amount)
+      )
+    );
+
+    const limit = parseFloat(budget.amount);
+
+    return {
+      budgetId: budget.id,
+      name: budget.name,
+      limit,
+      spent,
+      remaining: roundCurrency(Math.max(0, limit - spent)),
+      percentUsed: limit > 0 ? roundCurrency((spent / limit) * 100) : 0,
+      currency: budget.currency,
+      period: budget.period,
+      isOverBudget: spent > limit,
+    };
+  });
 };

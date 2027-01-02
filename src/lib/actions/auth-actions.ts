@@ -57,7 +57,7 @@ const rateLimitOrError = async (
 ): Promise<AuthActionResult> => {
   const ip = await getClientIp();
   const { limit, windowMs } = AUTH_RATE_LIMITS[action];
-  const result = checkRateLimit(`${action}:${ip}`, limit, windowMs);
+  const result = await checkRateLimit(`${action}:${ip}`, limit, windowMs);
 
   if (!result.allowed) {
     logger.warn(`[auth] Rate limit hit for ${action}`, { ip });

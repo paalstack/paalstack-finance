@@ -1,0 +1,31 @@
+{
+  "_comment": [
+    "Migrations that are applied to the production database under a hash that no",
+    "longer matches their file. Each one was edited after it ran, on or around",
+    "2026-07-09, before the files were committed on 2026-07-10.",
+    "",
+    "This file records the hash that is actually in the ledger so the check in",
+    "scripts/check-migrations.ts can tell a known historical mismatch from new",
+    "drift. It is a record of what happened, not a list of what is correct.",
+    "",
+    "Adding an entry here silences a real signal, so the rule is narrow: only",
+    "migrations that were applied before this file existed, and only after",
+    "verifying the database already has the effect the file describes. Every",
+    "entry below was checked that way on 2027-01-02: the policies, enums and",
+    "function bodies all match. What was missing was the anon revoke, which is",
+    "now migration 0020.",
+    "",
+    "A NEW mismatch is never a baseline entry. It means an applied migration was",
+    "edited, and the fix is a new migration carrying the change, never an edit to",
+    "the file that already ran."
+  ],
+  "knownDivergent": {
+    "0001_rls_policies": "63c49c6efbd426d7d511a0357c4b3d2e0b993898c922c86271589ee89d47ff5f",
+    "0004_recurring_transactions_rls": "588bc961421ce8c38eaec918ea2901daeb87086138ab9c81833f2b07371ba4d0",
+    "0006_finance_modules_add_families_loans_ai_notifications_subscriptions": "7d65d89890f16cb334f8a34bdbaa0373bba42323d8fe24de03363ee9ae7855b8",
+    "0008_family_role_based_access": "f4ea667507884866dcbe624300dbce730e1f3020a7fa2243690677728da1a0fa",
+    "0009_join_family_by_invite_code": "302171d0db4741accb14b39c72d9648c103032a46c9251737657c1fa04e109ce",
+    "0013_fix_family_members_rls_recursion": "6bd60ee3bdde3503531ab6a848159c2b95b47e7b4e640bc64199e5f2bdbb0e5c",
+    "0014_fix_families_family_members_cross_recursion": "a17654074fcd8e662c7567f2e10ec27d244c908a31cc02c935fa6da2bb06b204"
+  }
+}

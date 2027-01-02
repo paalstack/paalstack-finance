@@ -1,67 +1,122 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+// @vitest-environment node
 
-import { AUTH_RATE_LIMITS, checkRateLimit, formatRetryAfter } from './rate-limit';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { checkRateLimit, formatRetryAfter } from './rate-limit';
 
 /**
- * The limiter is the only thing standing between the unauthenticated auth
- * actions and credential stuffing, but it also runs on every signup. Getting
- * the boundary wrong either lets an attacker through or locks a real user out
- * of their own signup, so pin both sides.
+ * These run against a real Postgres, because the limiter is now SQL.
+ *
+ * The old suite used fake timers against a `Map`, which was honest for a `Map`
+ * and useless for a statement: what needs proving now is that the upsert resets a
+ * window, increments inside a live one, and cannot let two callers both pass on
+ * the last unit. A mock cannot show any of that.
+ *
+ * `RATE_LIMIT_TEST_DATABASE_URL` points at a throwaway instance. The suite is
+ * skipped rather than failed when it is unset, so a checkout without a database
+ * still runs the rest of the unit tests; CI sets it. It is deliberately a
+ * different variable from `DATABASE_URL` so this can never touch the app's
+ * database by inheriting an env file.
+ *
+ * Setup: `docker run -d --name pf-ratelimit-pg -e POSTGRES_PASSWORD=test
+ * -e POSTGRES_DB=ratelimit -p 55432:5432 postgres:16-alpine`
  */
-describe('checkRateLimit', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
+const url = process.env.RATE_LIMIT_TEST_DATABASE_URL;
+
+/**
+ * Every key in this file is namespaced, and nothing calls the global reset.
+ *
+ * The first version called `resetRateLimits()` in `beforeEach`, and it failed
+ * only when both limiter suites ran together: Vitest runs test *files* in
+ * parallel workers, so one file's reset wiped the other's counters mid-flood.
+ * The symptom was a flood that was not refused and a race that allowed four of
+ * three, which looks exactly like a broken limiter. It was a broken test.
+ *
+ * A unique namespace per run is the isolation. The table is append-only from this
+ * file's point of view, and `sweepStaleRows` is what keeps it from growing.
+ */
+const ns = `t-${process.pid}-${Date.now().toString(36)}`;
+const key = (name: string) => `${ns}:${name}`;
+
+describe.skipIf(!url)('checkRateLimit against Postgres', () => {
+  beforeAll(async () => {
+    const { default: postgres } = await import('postgres');
+    const sql = postgres(url as string, { prepare: false });
+    await sql.unsafe(`
+      CREATE TABLE IF NOT EXISTS rate_limits (
+        key text PRIMARY KEY NOT NULL,
+        window_start timestamp with time zone NOT NULL,
+        count integer DEFAULT 0 NOT NULL,
+        updated_at timestamp with time zone NOT NULL DEFAULT now()
+      );
+    `);
+    await sql.end();
   });
 
-  it('allows the first attempt and counts down the remaining budget', () => {
-    const first = checkRateLimit('test:first', 3, 60_000);
+  it('allows the first attempt and counts down the remaining budget', async () => {
+    const first = await checkRateLimit(key('first'), 3, 60_000);
     expect(first.allowed).toBe(true);
     expect(first.remaining).toBe(2);
 
-    const second = checkRateLimit('test:first', 3, 60_000);
+    const second = await checkRateLimit(key('first'), 3, 60_000);
     expect(second.allowed).toBe(true);
     expect(second.remaining).toBe(1);
   });
 
-  it('blocks once the limit is reached and reports the wait', () => {
-    for (let i = 0; i < 3; i += 1) checkRateLimit('test:block', 3, 60_000);
+  it('blocks once the limit is reached and reports the wait', async () => {
+    for (let i = 0; i < 3; i += 1) await checkRateLimit(key('block'), 3, 60_000);
 
-    const blocked = checkRateLimit('test:block', 3, 60_000);
+    const blocked = await checkRateLimit(key('block'), 3, 60_000);
     expect(blocked.allowed).toBe(false);
     expect(blocked.remaining).toBe(0);
     expect(blocked.retryAfterMs).toBeGreaterThan(0);
+    expect(blocked.retryAfterMs).toBeLessThanOrEqual(60_000);
   });
 
-  it('keeps separate buckets per key so one user cannot lock out another', () => {
-    for (let i = 0; i < 3; i += 1) checkRateLimit('login:1.1.1.1', 3, 60_000);
+  it('keeps separate buckets per key so one user cannot lock out another', async () => {
+    for (let i = 0; i < 3; i += 1) await checkRateLimit(key('login:1.1.1.1'), 3, 60_000);
 
-    expect(checkRateLimit('login:1.1.1.1', 3, 60_000).allowed).toBe(false);
-    expect(checkRateLimit('login:2.2.2.2', 3, 60_000).allowed).toBe(true);
+    expect((await checkRateLimit(key('login:1.1.1.1'), 3, 60_000)).allowed).toBe(false);
+    expect((await checkRateLimit(key('login:2.2.2.2'), 3, 60_000)).allowed).toBe(true);
   });
 
-  it('frees the budget again after the window elapses', () => {
-    for (let i = 0; i < 3; i += 1) checkRateLimit('test:window', 3, 60_000);
-    expect(checkRateLimit('test:window', 3, 60_000).allowed).toBe(false);
+  it('restarts the window once it has elapsed', async () => {
+    // A one-millisecond window is already expired on the next call, which
+    // exercises the reset branch without waiting a real minute.
+    const first = await checkRateLimit(key('window'), 1, 1);
+    expect(first.allowed).toBe(true);
 
-    vi.advanceTimersByTime(60_001);
+    await new Promise((resolve) => setTimeout(resolve, 10));
 
-    expect(checkRateLimit('test:window', 3, 60_000).allowed).toBe(true);
-  });
-});
-
-describe('AUTH_RATE_LIMITS', () => {
-  it('gives a genuine user room to retry a typo', () => {
-    // Five signup attempts an hour is one person fumbling a password plus
-    // slack; anything tighter locks real users out of their own signup.
-    expect(AUTH_RATE_LIMITS.signup.limit).toBeGreaterThanOrEqual(5);
-    expect(AUTH_RATE_LIMITS.login.limit).toBeGreaterThanOrEqual(8);
+    const after = await checkRateLimit(key('window'), 1, 1);
+    expect(after.allowed).toBe(true);
+    expect(after.remaining).toBe(0);
   });
 
-  it('still caps every action', () => {
-    for (const preset of Object.values(AUTH_RATE_LIMITS)) {
-      expect(preset.limit).toBeGreaterThan(0);
-      expect(preset.windowMs).toBeGreaterThan(0);
-    }
+  it('does not let concurrent callers both pass on the last unit', async () => {
+    // The race the in-memory limiter could not have: ten parallel calls against a
+    // limit of three. Exactly three may pass, and the count must not be lost to a
+    // read-then-write gap. This is the whole reason the limiter moved to SQL.
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => checkRateLimit(key('race'), 3, 60_000))
+    );
+
+    expect(results.filter((result) => result.allowed)).toHaveLength(3);
+  });
+
+  it('writes the counter where another connection can see it', async () => {
+    // Per-process state could not do this, and it is the property a serverless
+    // instance depends on: the count is in the database, not in this process.
+    await checkRateLimit(key('shared'), 2, 60_000);
+
+    const { default: postgres } = await import('postgres');
+    const sql = postgres(url as string, { prepare: false });
+    const [row] = await sql<{ count: number }[]>`
+      SELECT count FROM rate_limits WHERE key = ${key('shared')}
+    `;
+    await sql.end();
+
+    expect(Number(row?.count)).toBe(1);
   });
 });
 

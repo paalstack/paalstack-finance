@@ -21,11 +21,11 @@ import { type ApiErrorResponse } from '@/types';
  * address. By the time this runs the caller is authenticated, so the user id is
  * the honest identity.
  *
- * In-memory, inheriting the limitation documented in `lib/utils/rate-limit.ts`:
- * state is per-process, so it resets on redeploy and is not shared across
- * serverless instances. That is a real ceiling, and it is why the numbers below
- * are generous enough that a legitimate client never touches them. This stops
- * runaway loops, not a determined distributed attacker.
+ * In Postgres, through `lib/utils/rate-limit.ts`. That module's header explains
+ * the mechanism; what matters here is the consequence for this file: the limiter
+ * is shared across instances, so these numbers are the real ceiling rather than
+ * the ceiling times the number of running processes. A limiter that could not be
+ * shared would have made every number below a decoration on a serverless deploy.
  */
 
 export type LimitName = 'read' | 'write';
@@ -55,12 +55,12 @@ const LIMITS: Record<LimitName, { limit: number; windowMs: number }> = {
  * client that ignores it retries into another 429, which is its problem; one
  * that reads it can back off correctly.
  */
-export const enforceRateLimit = (
+export const enforceRateLimit = async (
   userId: string,
   name: LimitName
-): NextResponse<ApiErrorResponse> | null => {
+): Promise<NextResponse<ApiErrorResponse> | null> => {
   const { limit, windowMs } = LIMITS[name];
-  const result = checkRateLimit(`api:${name}:${userId}`, limit, windowMs);
+  const result = await checkRateLimit(`api:${name}:${userId}`, limit, windowMs);
 
   if (result.allowed) return null;
 
@@ -90,9 +90,9 @@ export const enforceRateLimit = (
  * Returns the number of seconds to wait when the caller is over budget, or `null`
  * when the call may proceed.
  */
-export const consumeRateLimit = (userId: string, name: LimitName): number | null => {
+export const consumeRateLimit = async (userId: string, name: LimitName): Promise<number | null> => {
   const { limit, windowMs } = LIMITS[name];
-  const result = checkRateLimit(`api:${name}:${userId}`, limit, windowMs);
+  const result = await checkRateLimit(`api:${name}:${userId}`, limit, windowMs);
 
   if (result.allowed) return null;
   return Math.max(1, Math.ceil(result.retryAfterMs / 1000));

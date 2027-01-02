@@ -117,12 +117,84 @@ whichever region is closest to your Supabase project).
 5. Deploy. `pnpm build` runs `next build` (Sentry-wrapped, PostHog rewrites
    applied automatically via `next.config.ts`).
 
+### Applying migrations
+
+`pnpm db:migrate` works. It did not until 2027-01-02, and the reasons are worth
+keeping because they are easy to reintroduce.
+
+The app connects as `app_finance`, which had none of what drizzle-kit needs. Its
+first three statements each fail on a different missing privilege, and each
+failure looks like a different problem:
+
+| Statement                                              | Needed                                             |
+| ------------------------------------------------------ | -------------------------------------------------- |
+| `CREATE SCHEMA IF NOT EXISTS "drizzle"`                | `CREATE` on the **database**, not on the schema    |
+| `CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_..."` | `CREATE` on the `drizzle` schema, not just `USAGE` |
+| `select ... from drizzle.__drizzle_migrations`         | `USAGE` on `drizzle` plus `SELECT` on the table    |
+| the `id` default on that table                         | `USAGE` on `drizzle.__drizzle_migrations_id_seq`   |
+| any migration that adds a table                        | `CREATE` on `public`                               |
+
+The trap is that Postgres checks the privilege **before** it honours `IF NOT
+EXISTS`. A schema and a table that both already exist still need `CREATE` to be
+mentioned in a `CREATE ... IF NOT EXISTS`, so "it already exists" does not save
+you and the error names a permission rather than the `IF NOT EXISTS`.
+
+Those grants are in place now. They were applied through the Supabase Management
+API, which runs as `postgres`:
+
+```bash
+REF=xdthtzywuaaazlfvoqfe
+TOKEN="$(cat ~/paalstack-finance-supabase-access-token.txt)"
+
+curl -s -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \\
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \\
+  -d '{"query":"select count(*) from drizzle.__drizzle_migrations;"}'
+```
+
+Migrations run through the **session** pooler (port `5432`), not the transaction
+pooler the app uses at runtime:
+
+```bash
+DATABASE_URL="${DATABASE_URL/:6543/:5432}" pnpm db:migrate
+```
+
+### Checking for drift
+
+```bash
+pnpm db:check-migrations
+```
+
+Compares `drizzle.__drizzle_migrations` to the files by hash, and exits `0` when
+they agree, `1` when they do not, and `2` when it could not read the ledger. The
+three codes are distinct on purpose: CI reports `2` as a configuration problem,
+because a missing secret and a broken schema need opposite fixes.
+
+It runs in CI as the `Schema drift` job and needs the
+`SUPABASE_DB_URL_SESSION` repository secret.
+
+**Never edit a migration that has already been applied.** Drizzle matches on
+hash, so an edited file is treated as a new migration and re-applied against a
+database that already has it, while the change you actually made is never
+applied at all. A change to an applied migration is a **new** migration.
+
+That rule is not theoretical here. Seven migrations in this repo were edited after
+they ran, on or around 2026-07-09, before the files were committed. Their
+`REVOKE ... FROM PUBLIC` statements for the `SECURITY DEFINER` helpers in `public`
+never landed, so those functions stayed executable by `anon` until `0020` closed
+it. The database otherwise matched the files: every policy, enum and function
+body was checked by hand.
+
+`src/lib/db/migrations/known-divergent.json` records those seven by their actual
+ledger hash so the check can tell a known accident from new drift. A new mismatch
+is never added to it.
+
 ### Production readiness checklist
 
 - [ ] `DATABASE_URL` points at the Supabase **transaction pooler** (port
       `6543`), not the session pooler, for the deployed app.
-- [ ] `pnpm db:migrate` has been run against the production database (CI
-      does not run migrations automatically — see `.github/workflows/ci.yml`).
+- [ ] `pnpm db:check-migrations` exits `0` against production. CI runs it as the
+      `Schema drift` job, which needs `SUPABASE_DB_URL_SESSION`; CI does not
+      apply migrations, only checks them.
 - [ ] Supabase RLS policies are enabled on every table holding user data
       (already true for tables shipped in migrations `0001`–`0010`; verify
       before adding new tables).

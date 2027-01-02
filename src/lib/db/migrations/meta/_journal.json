@@ -134,6 +134,20 @@
       "when": 1798854299457,
       "tag": "0018_puzzling_vindicator",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798866304084,
+      "tag": "0019_daily_doctor_faustus",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798868781526,
+      "tag": "0020_revoke_anon_execute_on_rls_helpers",
+      "breakpoints": true
     }
   ]
 }

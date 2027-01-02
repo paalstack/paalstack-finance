@@ -25,6 +25,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
+    "db:check-migrations": "tsx --env-file-if-exists=.env.local scripts/check-migrations.ts",
     "db:seed": "tsx --env-file=.env src/lib/db/seed/index.ts",
     "clean": "rm -rf .next node_modules/.cache",
     "clean:all": "rm -rf .next node_modules pnpm-lock.yaml",

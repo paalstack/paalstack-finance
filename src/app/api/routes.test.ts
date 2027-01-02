@@ -31,6 +31,17 @@ const routes = [
   ['/api/recurring-transactions', getRecurring],
 ] as const;
 
+/**
+ * The paginated lists must reject a malformed cursor with 422 rather than
+ * restarting at page one.
+ *
+ * This cannot be asserted through the handlers here, because they authenticate
+ * before they parse a query and an unauthenticated request never reaches the
+ * cursor. The cursor decoder is a pure function, so it is tested directly in
+ * `lib/api/pagination.test.ts`; what this file pins is the guard order, which is
+ * why the cases below are about auth rather than paging.
+ */
+
 describe('REST routes require authentication', () => {
   it.each(routes)('%s answers 401 without credentials', async (_path, handler) => {
     const response = await handler(unauthenticated());

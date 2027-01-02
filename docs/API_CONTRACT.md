@@ -127,6 +127,29 @@ edge case.
 
 **Query params:** `limit` (int, 1–100, default 20), `cursor` (opaque string).
 
+Every list endpoint paginates: `transactions`, `notifications`, `accounts`,
+`budgets`, `categories`, `loans` and `recurring-transactions`. The two list
+families differ only in their ceiling and default:
+
+| Lists                           | `limit` range | Default | Sort key                             |
+| ------------------------------- | ------------- | ------- | ------------------------------------ |
+| `transactions`, `notifications` | 1–100         | 20      | `date desc, createdAt desc, id desc` |
+| `accounts`                      | 1–500         | 100     | `isDefault desc, name asc, id asc`   |
+| `budgets`                       | 1–500         | 100     | `startDate desc, id asc`             |
+| `categories`                    | 1–500         | 100     | `sortOrder asc, name asc, id asc`    |
+| `loans`                         | 1–500         | 100     | `createdAt desc, id asc`             |
+| `recurring-transactions`        | 1–500         | 100     | `nextRunDate asc, id asc`            |
+
+The higher ceiling on the bounded lists is deliberate: a household has tens of
+accounts and categories, not thousands, so a client that never passes `limit`
+still receives everything it used to receive before these lists were paginated.
+A truncated first page a client cannot detect is worse than a large one.
+
+`cursor` is opaque and endpoint-specific. A cursor issued by one list is rejected
+by another with `422 VALIDATION_ERROR`, never silently honoured: an accounts page
+built from a transactions cursor would otherwise come back empty, which a client
+reads as "no more accounts".
+
 **200 OK**
 
 ```json
@@ -205,10 +228,40 @@ over-limits innocent users and lets one actor hide.
 Over the limit → `429 RATE_LIMITED` with a `Retry-After` header in **seconds**.
 
 These ceilings stop a runaway client loop (a retry storm, a broken offline queue
-replaying on reconnect), not a determined distributed attacker. The limiter is
-in-process, so it resets on redeploy and is not shared across serverless
-instances. Moving it to a shared store is a deployment change, not a code change,
-because every call site goes through one function.
+replaying on reconnect), not a determined distributed attacker.
+
+**The limiter is shared, not per process.** Counters live in a `rate_limits`
+table and are advanced by a single `INSERT ... ON CONFLICT DO UPDATE ...
+RETURNING count`, so the decision and the increment are one round trip and two
+concurrent requests cannot both pass on the last unit. Before this, the state was
+a `Map` in module scope: on N serverless instances the real ceiling was N times
+the number above, and a redeploy reset every counter. Nothing errored, which is
+why it survived as long as it did.
+
+The window is fixed rather than sliding, and the table is closed to clients by
+`ENABLE ROW LEVEL SECURITY` with no policies — a user who could write it could
+zero their own counter.
+
+### 1.9 Request body cap
+
+Every JSON route reads its body through one helper with a **64 KB** cap, enforced
+while the body streams rather than after it is buffered.
+
+| Situation                                | Response               |
+| ---------------------------------------- | ---------------------- |
+| Body over 64 KB                          | `413 VALIDATION_ERROR` |
+| `Content-Length` declares over 64 KB     | `413` before any read  |
+| `Content-Type` is not `application/json` | `415 VALIDATION_ERROR` |
+| Empty or malformed JSON                  | `400 VALIDATION_ERROR` |
+
+`Content-Length` alone is not a defence — it is a claim, a chunked request has
+none, and a lying header is not checked by `request.json()`. The streamed count
+aborts the read at the cap, so the work done is bounded by the cap rather than by
+the body.
+
+The audio endpoint is the one exception and has its own larger limit:
+`POST /api/voice/transcribe` takes raw bytes and refuses anything over 10 MB with
+`413` (§16).
 
 ## 2. Health
 
@@ -270,14 +323,15 @@ List the caller's accounts (or a family's, via `familyId`).
 
 **Query params**
 
-| Param               | Type        | Default    | Notes                     |
-| ------------------- | ----------- | ---------- | ------------------------- |
-| `familyId`          | uuid        | —          | optional; see §1.7        |
-| `isArchived`        | boolean     | `false`    | filter archived vs active |
-| `type`              | enum (§3.1) | —          | optional filter           |
-| `page` / `pageSize` | int         | `1` / `20` | §1.5                      |
+| Param        | Type        | Default | Notes                           |
+| ------------ | ----------- | ------- | ------------------------------- |
+| `familyId`   | uuid        | —       | optional; see §1.7              |
+| `isArchived` | boolean     | `false` | filter archived vs active       |
+| `type`       | enum (§3.1) | —       | optional filter                 |
+| `limit`      | int, 1–500  | `100`   | §1.5                            |
+| `cursor`     | string      | —       | `nextCursor` from the last page |
 
-**200 OK** → paginated `Account[]`.
+**200 OK** → one page of `Account`, sorted `isDefault desc, name asc, id asc`.
 
 ### 3.3 `POST /api/accounts`
 
@@ -355,8 +409,11 @@ to all users (read-only for everyone but a super-admin process).
 **Query params:** `type` (`income`|`expense`, optional), `includeSystem`
 (boolean, default `true`).
 
-**200 OK** → non-paginated `Category[]` (categories are a bounded, small
-list — no pagination needed), sorted by `sortOrder`.
+**Query params:** `limit` (1–500, default `100`), `cursor`.
+
+**200 OK** → one page of `Category`, sorted `sortOrder asc, name asc, id asc`. The
+list is small enough to arrive in one page by default, but it paginates on the
+same envelope as every other list so a client has one shape to code against.
 
 ### 4.3 `POST /api/categories`
 
@@ -549,10 +606,12 @@ current period window; it is **not** stored, always freshly aggregated.
 
 ### 6.2 `GET /api/budgets`
 
-**Query params:** `familyId` (optional), `isActive` (default `true`),
-`page`/`pageSize`.
+**Query params:** `familyId` (optional), `limit` (1–500, default `100`),
+`cursor`.
 
-**200 OK** → paginated `Budget[]` (with `progress`).
+**200 OK** → one page of `Budget`, sorted `startDate desc, id asc`. Progress is
+not embedded; `GET /api/reports/budget-progress` is the endpoint that computes it,
+so a list call stays a single query.
 
 ### 6.3 `POST /api/budgets`
 
@@ -617,8 +676,8 @@ conventions).
 
 ### 7.2 `GET /api/recurring-transactions`
 
-**Query params:** `isActive` (default `true`), `page`/`pageSize`.
-**200 OK** → paginated list.
+**Query params:** `limit` (1–500, default `100`), `cursor`.
+**200 OK** → one page, sorted `nextRunDate asc, id asc` — what is due next.
 
 ### 7.3 `POST /api/recurring-transactions`
 
@@ -783,8 +842,8 @@ schema exists yet — proposed below).
 
 ### 9.2 `GET /api/loans`
 
-**Query params:** `status` (optional), `familyId` (optional), `page`/`pageSize`.
-**200 OK** → paginated `Loan[]`.
+**Query params:** `familyId` (optional), `limit` (1–500, default `100`), `cursor`.
+**200 OK** → one page of `Loan`, sorted `createdAt desc, id asc`.
 
 ### 9.3 `POST /api/loans`
 
@@ -825,7 +884,12 @@ foreclosed`). **200 OK** → updated `Loan`.
 }
 ```
 
-**200 OK** → paginated `LoanPayment[]`, sorted `paymentDate desc`.
+**200 OK** → bare `LoanPayment[]`, sorted `paymentDate desc, createdAt desc`.
+
+Not paginated: the list is scoped to one loan, so its size is bounded by that
+loan's tenure (tens of rows, not thousands). The paginated lists are the ones a
+client can scroll without knowing how many rows exist; this one is opened from a
+loan it already has.
 
 ### 9.6 `POST /api/loans/:id/payments`
 
@@ -1034,11 +1098,11 @@ Backed by: `src/lib/db/schema/notifications.ts`.
 
 ### 12.2 `GET /api/notifications`
 
-**Query params:** `isRead` (optional), `page`/`pageSize` (default
-`pageSize` `20`, sorted `createdAt desc`).
+**Query params:** `isRead` (optional), `limit` (1–100, default `20`), `cursor`,
+sorted `createdAt desc, id desc`.
 
-**200 OK** → paginated `Notification[]`, plus a sibling
-unread-count endpoint below.
+**200 OK** → one page of `Notification` on the standard envelope (§1.5), plus a
+sibling unread-count endpoint below.
 
 ### 12.3 `GET /api/notifications/unread-count`
 
@@ -1173,9 +1237,10 @@ code exists.
 | Voice transcribe        | `/api/voice/transcribe`              | session                | n/a                  | ✅ Live (see §16)                  |
 | Voice commit            | `/api/voice/commit`                  | session                | n/a                  | ✅ Live (see §16)                  |
 
-Known gaps in the REST surface, tracked rather than implied: cursor pagination
-exists on `transactions` and `notifications` only, there is no request size cap,
-`DELETE /api/families/:id` and `GET /api/ai/insights` are not built.
+Known gaps in the REST surface, tracked rather than implied:
+`DELETE /api/families/:id` and `GET /api/ai/insights` are not built. Cursor
+pagination now covers every list (§1.5), rate limits are shared across instances
+(§1.8), and every JSON route enforces a 64 KB body cap (§1.9).
 
 ## 15. MCP Server
 
@@ -1322,8 +1387,8 @@ Stated here rather than left to be discovered:
   audit trail they were waiting on now exists (§15.8), so the remaining work is
   the tools themselves. An unattended delete is still the one operation with no
   recovery, so it needs a soft-delete column rather than a row removal.
-- **The rate limiter is in-process.** Effective ceiling is `60 × instances` for
-  writes and `300 × instances` for reads.
+- **Rate limits are shared.** The limiter moved to a `rate_limits` table (§1.8), so
+  an MCP write loop is capped at 60 per minute in total rather than per instance.
 
 ### 15.8 The audit trail
 

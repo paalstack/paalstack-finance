@@ -23,8 +23,9 @@ const AI_DAILY_MESSAGE_LIMITS: Record<SubscriptionPlan, number> = {
 /**
  * Rate-limits AI chat messages per user, tiered by their active
  * subscription plan (defaults to `free` when no active subscription row
- * exists). Shares the in-memory sliding-window limiter used for auth flows —
- * inherits the same single-instance limitation (see `lib/utils/rate-limit.ts`).
+ * exists). Shares the Postgres-backed window limiter used for the REST surface
+ * and the auth flows, so the cap is the cap across every instance rather than
+ * per process.
  */
 export const checkAiChatRateLimit = async (userId: string): Promise<RateLimitResult> => {
   const subscription = await db.query.subscriptions.findFirst({

@@ -132,9 +132,9 @@ one NAT and rotates on mobile data, so it both over-limits innocent users and le
 one actor hide. 300 reads/min, 60 writes/min, `429` with `Retry-After` in seconds.
 
 These numbers stop a runaway loop, not a distributed attacker. The limiter is
-in-process: it resets on redeploy and is not shared across serverless instances.
-Moving it to Redis is a deployment change rather than a code change because every
-call site goes through `enforceRateLimit`.
+shared through a `rate_limits` table (see "Shared rate limiter" above), so the
+numbers above are the real ceiling rather than the ceiling times the number of
+running instances.
 
 ## Verified
 
@@ -156,13 +156,70 @@ to `600.00`; `DELETE` returns `{id, deleted: true}` and restores `1000.00`; a wr
 to a family the caller is not in is `403`; a foreign row by id is `404`; a negative
 amount is `422`; server log clean.
 
+## Pagination on every list
+
+All seven lists paginate on the same envelope. Two cursor shapes, because the sort
+keys differ:
+
+- `{d, t, i}` for `transactions` and `notifications` — a date, a timestamp, an id.
+- `{s, i}` for the bounded lists. `s` holds that endpoint's own sort values in the
+  order its `ORDER BY` uses.
+
+The second shape exists because a Postgres row comparison `(a, b, c) > (x, y, z)`
+has one direction for every column, and accounts sort `is_default desc, name asc`.
+That predicate is therefore written out by hand in `queries.ts`, next to the
+`ORDER BY` it has to agree with. Every other list uses `listCursorPredicate`, which
+appends the `id` tiebreaker to the value list for you.
+
+Each endpoint's cursor builder lives beside its query for one reason: a cursor built
+from a different tuple than the query sorts on repeats a row and skips another, and
+nothing errors. `list-cursor.test.ts` walks each list to the end two rows at a time
+and asserts every id appears exactly once, which is the only assertion that catches
+that class of bug.
+
+The first version of `listCursorPredicate` dropped the `id` from the right-hand
+side, so it emitted three columns against two values. Postgres rejected it with
+"unequal number of entries in row expressions" — a 500 on every page after the
+first. The accounts list passed throughout, because its predicate is hand-written.
+A test of the encoder alone would not have seen it; walking the real list did.
+
+## Shared rate limiter
+
+`lib/utils/rate-limit.ts` is a Postgres table, not a `Map`. One
+`INSERT ... ON CONFLICT DO UPDATE ... RETURNING count` decides and increments in the
+same statement, so the ceiling is the ceiling across instances and two concurrent
+requests cannot both pass on the last unit.
+
+Two things that cost a round of debugging and are worth knowing:
+
+- **postgres.js will not bind a `Date` on the raw `db.execute` path.** `db.execute`
+  with a `sql` template skips Drizzle's column-type inference, so the driver gets the
+  JS value untouched and throws `ERR_INVALID_ARG_TYPE`. Timestamps go as ISO strings
+  with an explicit `::timestamptz`.
+- **A global reset in one test file breaks another.** Vitest runs files in parallel
+  workers, so `resetRateLimits()` in a `beforeEach` wiped the other suite's counters
+  mid-flood. Both limiter suites now namespace their keys and never call the reset.
+
+The SQL suites need `RATE_LIMIT_TEST_DATABASE_URL` and skip without it. Setup:
+`docker run -d --name pf-ratelimit-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=ratelimit -p 55432:5432 postgres:16-alpine`,
+then apply migrations against it. `vitest.config.ts` assigns it to `DATABASE_URL`
+before any test file is imported, because `lib/db/index.ts` builds its client at
+module scope — assigning it in a `beforeAll` is too late.
+
+## Body cap
+
+Every JSON route reads through `readJsonBody` (`lib/api/body.ts`): 64 KB, counted
+while the stream arrives, aborting the read at the cap. `request.json()` parsed
+whatever arrived, so the cost of a large body was paid before a handler saw it.
+`Content-Length` is checked first but is not trusted on its own — it is a claim, a
+chunked request has none, and `request.json()` never checked it.
+
+`/api/voice/transcribe` takes raw audio and has its own 10 MB limit.
+
 ## Still not built
 
-- `tags` is in `transactionFilterSchema` and **not applied** by the list query. A
-  caller relying on it gets unfiltered rows. Named here and in the contract rather
-  than silently accepted.
-- No rate limit on the pre-auth surface beyond what already exists on login and
-  signup, so token guessing is bounded by Supabase's own auth limits, not ours.
-- No request-size cap. A huge JSON body is parsed before any handler sees it.
-- Dashboard/report aggregate endpoints (§10) and notifications (§12) are still
-  routes that do not exist.
+- `DELETE /api/families/:id` and ownership transfer. Both need a decision about what
+  happens to historical transactions; see PRD §7.
+- `GET /api/ai/insights` — proactive insights outside the chat.
+- No rate limit on the pre-auth surface beyond login and signup, so token guessing is
+  bounded by Supabase's own auth limits rather than ours.

@@ -85,3 +85,89 @@ jobs:
       - run: pnpm build
       - name: Report bundle size
         run: du -sh .next/static 2>/dev/null || true
+
+  # E2E ran nowhere before this job existed, and `pnpm test:e2e` was broken in a
+  # way that looked like a passing skip: no Playwright config meant Playwright's
+  # default glob collected the Vitest files and died with "No tests found". A
+  # script CI never runs is a script nobody notices is broken, so it runs here.
+  #
+  # The specs cover the auth boundary only, which needs no database or session:
+  # unauthenticated redirects, 401 in the error envelope, the body cap, health.
+  e2e:
+    name: E2E
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  # The schema check that would have caught the 2027-01-02 drift.
+  #
+  # The production database sat two migrations behind the repo for as long as
+  # those migrations had existed, and nothing noticed. `0018` created the MCP
+  # audit trail; the code writing to it was already deployed, and its recorder
+  # swallows its own errors, so every tool call succeeded and recorded nothing.
+  #
+  # This compares the ledger to the files by hash, which catches both "never
+  # applied" and "edited after it was applied" — the second is what actually
+  # happened here, on seven migrations, and it silently dropped their REVOKEs.
+  #
+  # Runs on every PR and push, not only on main: drift introduced by a branch is
+  # cheapest to see before it merges.
+  #
+  # `continue-on-error: false` is the default, and the exit codes are what carry
+  # the meaning: 1 is real drift, 2 is "could not check". The step is written so a
+  # 2 fails the job but says which it was, because a missing secret must not read
+  # as a broken schema.
+  schema-drift:
+    name: Schema drift
+    # No `needs`. This reads a database and hashes files; it does not consume the
+    # build, and waiting on lint/type-check/test/build would delay the one check
+    # whose failure is cheapest to fix by several minutes for no reason. It also
+    # means a drift failure is reported even when an unrelated job is red, which
+    # is the case where people stop reading the CI list.
+    runs-on: ubuntu-latest
+    # Forks and Dependabot get no secrets. Without this guard the job fails on
+    # every external PR with a 401 that looks like drift, which trains people to
+    # ignore the check.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compare the ledger to the migration files
+        env:
+          # The session pooler (5432), not the transaction pooler (6543): this
+          # reads a table, and the session pooler is the connection drizzle and
+          # psql use for anything migration-shaped.
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL_SESSION }}
+        run: |
+          set +e
+          pnpm db:check-migrations
+          status=$?
+          set -e
+
+          if [ "$status" -eq 2 ]; then
+            echo "::error::The ledger could not be read. This is a configuration problem, not schema drift."
+            echo "Check that the SUPABASE_DB_URL_SESSION secret is set and points at the session pooler."
+            exit 1
+          fi
+          exit "$status"

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { createTransactionAction } from '@/lib/actions/transaction-actions';
 import { authenticateRequest } from '@/lib/api/auth';
+import { readJsonBody } from '@/lib/api/body';
 import { enforceRateLimit } from '@/lib/api/rate-limit';
 import { created, failure, fromActionResult, handleRouteError } from '@/lib/api/respond';
 import { ERROR_CODES } from '@/lib/utils/error';
@@ -43,15 +44,12 @@ export const POST = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'write');
+  const limited = await enforceRateLimit(auth.user.id, 'write');
   if (limited) return limited;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return failure(400, ERROR_CODES.VALIDATION_ERROR, 'Send a JSON body.');
-  }
+  const read = await readJsonBody(request);
+  if (!read.ok) return read.response;
+  const body = read.body;
 
   const parsed = commitSchema.safeParse(body);
   if (!parsed.success) {

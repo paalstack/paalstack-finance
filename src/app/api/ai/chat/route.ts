@@ -13,6 +13,7 @@ import {
   syncConversationMessages,
 } from '@/lib/ai';
 import { apiError } from '@/lib/api';
+import { readJsonBody } from '@/lib/api/body';
 import { requireAuth } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { profiles } from '@/lib/db/schema';
@@ -51,7 +52,9 @@ export const POST = async (request: NextRequest) => {
       );
     }
 
-    const body: unknown = await request.json();
+    const read = await readJsonBody(request);
+    if (!read.ok) return read.response;
+    const body: unknown = read.body;
     const parsed = aiChatRequestSchema.safeParse(body);
     if (!parsed.success) {
       throw new ValidationError('Invalid chat request', parsed.error.issues);

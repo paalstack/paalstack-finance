@@ -18,7 +18,7 @@ export const POST = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'write');
+  const limited = await enforceRateLimit(auth.user.id, 'write');
   if (limited) return limited;
 
   try {

@@ -1,8 +1,8 @@
 import { authenticateRequest, withUser } from '@/lib/api/auth';
+import { readJsonBody } from '@/lib/api/body';
 import { joinFamily } from '@/lib/api/families';
 import { enforceRateLimit } from '@/lib/api/rate-limit';
-import { failure, handleRouteError, ok } from '@/lib/api/respond';
-import { ERROR_CODES } from '@/lib/utils/error';
+import { handleRouteError, ok } from '@/lib/api/respond';
 
 /**
  * POST /api/families/join
@@ -18,15 +18,12 @@ export const POST = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'read');
+  const limited = await enforceRateLimit(auth.user.id, 'read');
   if (limited) return limited;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return failure(400, ERROR_CODES.VALIDATION_ERROR, 'Request body must be valid JSON');
-  }
+  const read = await readJsonBody(request);
+  if (!read.ok) return read.response;
+  const body = read.body;
 
   try {
     return ok(await withUser(auth, () => joinFamily(auth.user.id, body as never)));

@@ -16,7 +16,7 @@ export const GET = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'read');
+  const limited = await enforceRateLimit(auth.user.id, 'read');
   if (limited) return limited;
 
   try {

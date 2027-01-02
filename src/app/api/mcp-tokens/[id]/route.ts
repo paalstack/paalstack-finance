@@ -31,7 +31,7 @@ export const DELETE = async (request: Request, context: Context) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'write');
+  const limited = await enforceRateLimit(auth.user.id, 'write');
   if (limited) return limited;
 
   const { id } = await context.params;

@@ -2,6 +2,29 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 import tsconfigPaths from 'vite-tsconfig-paths';
 
+/**
+ * A throwaway database for the tests that need real SQL.
+ *
+ * The rate limiter is a table now, so proving it works means running the upsert.
+ * `RATE_LIMIT_TEST_DATABASE_URL` points at a disposable Postgres and the tests
+ * skip without it; when it is set, `DATABASE_URL` is overridden here rather than
+ * inside a `beforeAll`.
+ *
+ * That distinction cost a debugging round. `src/lib/db/index.ts` builds its client
+ * at module scope, so `DATABASE_URL` must be right before any test file is
+ * imported; assigning it in a `beforeAll` is too late, and the symptom is
+ * `ECONNREFUSED` to the placeholder host, which reads like a missing database
+ * rather than a misordered import. It is assigned on `process.env` directly
+ * because Vitest's `test.env` only fills variables that are *unset* and will not
+ * override one that already exists.
+ *
+ * Deliberately a separate variable from `DATABASE_URL`: a `.env.local` in the
+ * repo must never be able to point a test suite at the app's real database.
+ */
+const testDatabaseUrl = process.env.RATE_LIMIT_TEST_DATABASE_URL;
+
+if (testDatabaseUrl) process.env.DATABASE_URL = testDatabaseUrl;
+
 export default defineConfig({
   plugins: [tsconfigPaths(), react()],
   test: {
@@ -19,12 +42,22 @@ export default defineConfig({
       NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co',
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
       SUPABASE_SECRET_KEY: 'sb_secret_test',
-      DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+      DATABASE_URL: testDatabaseUrl ?? 'postgresql://test:test@localhost:5432/test',
     },
     // Nothing fails CI just because a fresh feature area hasn't grown tests
     // yet — coverage is opt-in per module, not enforced repo-wide.
     passWithNoTests: true,
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    /**
+     * `e2e/` is excluded explicitly.
+     *
+     * The e2e specs import `@playwright/test`, whose `test`/`expect` shadow
+     * Vitest's. Vitest's include glob does not reach `e2e/` today, but the two
+     * runners have collided once already (Playwright's default glob picked up the
+     * Vitest files), so the boundary is stated rather than left to two globs
+     * staying out of each other's way.
+     */
+    exclude: ['node_modules/', 'src/**/*.d.ts', '.next/', 'e2e/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

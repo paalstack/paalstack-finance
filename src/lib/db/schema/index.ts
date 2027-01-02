@@ -16,3 +16,4 @@ export * from './subscriptions';
 export * from './idempotency-keys';
 export * from './mcp-tokens';
 export * from './mcp-audit';
+export * from './rate-limits';

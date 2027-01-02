@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { getConversation, setConversationArchived, toUIMessage } from '@/lib/ai';
 import { apiError, apiSuccess } from '@/lib/api';
+import { readJsonBody } from '@/lib/api/body';
 import { requireAuth } from '@/lib/auth/session';
 import { UnauthorizedError, ValidationError } from '@/lib/utils/error';
 
@@ -44,7 +45,9 @@ export const PATCH = async (
     if (error || !user) throw new UnauthorizedError();
 
     const { id } = await params;
-    const body: unknown = await request.json();
+    const read = await readJsonBody(request);
+    if (!read.ok) return read.response;
+    const body: unknown = read.body;
     const parsed = archiveBodySchema.safeParse(body);
     if (!parsed.success) throw new ValidationError('Invalid input', parsed.error.issues);
 

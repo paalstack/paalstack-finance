@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { createTransactionAction } from '@/lib/actions/transaction-actions';
 import { authenticateRequest, withUser } from '@/lib/api/auth';
+import { readJsonBody } from '@/lib/api/body';
 import { decodeCursor, paginate, readCursorParams } from '@/lib/api/pagination';
 import { assertReadableFamily, listTransactions, transactionCursor } from '@/lib/api/queries';
 import { enforceRateLimit } from '@/lib/api/rate-limit';
@@ -34,7 +35,7 @@ export const GET = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'read');
+  const limited = await enforceRateLimit(auth.user.id, 'read');
   if (limited) return limited;
 
   const url = new URL(request.url);
@@ -112,15 +113,12 @@ export const POST = async (request: Request) => {
   const { auth, response } = await authenticateRequest(request);
   if (!auth) return response;
 
-  const limited = enforceRateLimit(auth.user.id, 'write');
+  const limited = await enforceRateLimit(auth.user.id, 'write');
   if (limited) return limited;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return failure(400, ERROR_CODES.VALIDATION_ERROR, 'Request body must be valid JSON');
-  }
+  const read = await readJsonBody(request);
+  if (!read.ok) return read.response;
+  const body = read.body;
 
   const idempotencyKey = request.headers.get('idempotency-key') ?? undefined;
 

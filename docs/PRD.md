@@ -88,24 +88,24 @@ The specific failures this product targets:
 
 Verified against the code on 2026-12-31.
 
-| Area                                                      | Status                                   | Evidence                                                                                                                  |
-| --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Auth: signup, login, reset, signout, email callback       | Implemented                              | `src/lib/actions/auth-actions.ts`, `src/app/(auth)/**`, `src/app/auth/callback/route.ts`                                  |
-| Session refresh and route protection                      | Implemented                              | `src/proxy.ts`, `src/lib/supabase/middleware.ts`                                                                          |
-| DB schema, RLS, migrations                                | Implemented                              | `src/lib/db/schema/**` (18 files), `src/lib/db/migrations/**` (18 files, `0000` to `0017`)                                |
-| Write path: ownership, family scope, balance, idempotency | Implemented                              | `src/lib/actions/_shared/ownership.ts`, `src/lib/actions/_shared/balance.ts`, `src/lib/actions/_shared/idempotency.ts`    |
-| REST API                                                  | Implemented                              | 37 route files under `src/app/api/**`, contract in `docs/API_CONTRACT.md`                                                 |
-| Bearer-token auth for non-cookie clients                  | Implemented                              | `src/lib/api/auth.ts`, `src/lib/auth/request-scope.ts`                                                                    |
-| Rate limiting                                             | Implemented, per-process only            | `src/lib/api/rate-limit.ts`, `src/lib/ai/rate-limit.ts`, `src/lib/utils/rate-limit.ts`                                    |
-| Family create, join, roles                                | Implemented both browser-direct and REST | `src/features/family/**`, `src/app/api/families/**`                                                                       |
-| Dashboard, reports, notifications reads                   | Implemented                              | `src/app/api/{dashboard,reports,notifications}/**`                                                                        |
-| Voice extraction and write guard                          | Implemented, measured, wired             | `src/lib/voice/**`, `src/app/api/voice/**`, `src/features/voice/**`; results in `src/lib/voice/README.md`                 |
-| AI assistant chat with tool calling                       | Implemented                              | `src/lib/ai/**`, `src/app/api/ai/**`                                                                                      |
-| Subscriptions and billing                                 | Implemented (Stripe)                     | `src/lib/billing/**`, `src/app/api/subscriptions/**`                                                                      |
-| MCP server                                                | Implemented, 7 tools                     | `src/app/api/mcp/route.ts`, `src/lib/mcp/**`, `@modelcontextprotocol/server` 2.6.0 in `package.json`; contract section 15 |
-| Mobile app                                                | **Not built**                            | Single Next.js app, no monorepo or `apps/` directory                                                                      |
-| Notification producers                                    | **Not built**                            | Routes read and mark read; nothing creates a notification outside the seed                                                |
-| Recurring auto-post                                       | Implemented                              | `src/lib/recurring/**`, `src/app/api/cron/recurring/route.ts`, hourly cron in `vercel.json`                               |
+| Area                                                      | Status                                   | Evidence                                                                                                                                       |
+| --------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth: signup, login, reset, signout, email callback       | Implemented                              | `src/lib/actions/auth-actions.ts`, `src/app/(auth)/**`, `src/app/auth/callback/route.ts`                                                       |
+| Session refresh and route protection                      | Implemented                              | `src/proxy.ts`, `src/lib/supabase/middleware.ts`                                                                                               |
+| DB schema, RLS, migrations                                | Implemented, applied to production       | `src/lib/db/schema/**` (19 files), `src/lib/db/migrations/**` (21 files, `0000` to `0020`); production ledger matches by hash since 2027-01-02 |
+| Write path: ownership, family scope, balance, idempotency | Implemented                              | `src/lib/actions/_shared/ownership.ts`, `src/lib/actions/_shared/balance.ts`, `src/lib/actions/_shared/idempotency.ts`                         |
+| REST API                                                  | Implemented                              | 37 route files under `src/app/api/**`, contract in `docs/API_CONTRACT.md`                                                                      |
+| Bearer-token auth for non-cookie clients                  | Implemented                              | `src/lib/api/auth.ts`, `src/lib/auth/request-scope.ts`                                                                                         |
+| Rate limiting                                             | Implemented, shared across instances     | `src/lib/api/rate-limit.ts`, `src/lib/ai/rate-limit.ts`, `src/lib/utils/rate-limit.ts`, `rate_limits` table (migration `0019`)                 |
+| Family create, join, roles                                | Implemented both browser-direct and REST | `src/features/family/**`, `src/app/api/families/**`                                                                                            |
+| Dashboard, reports, notifications reads                   | Implemented                              | `src/app/api/{dashboard,reports,notifications}/**`                                                                                             |
+| Voice extraction and write guard                          | Implemented, measured, wired             | `src/lib/voice/**`, `src/app/api/voice/**`, `src/features/voice/**`; results in `src/lib/voice/README.md`                                      |
+| AI assistant chat with tool calling                       | Implemented                              | `src/lib/ai/**`, `src/app/api/ai/**`                                                                                                           |
+| Subscriptions and billing                                 | Implemented (Stripe)                     | `src/lib/billing/**`, `src/app/api/subscriptions/**`                                                                                           |
+| MCP server                                                | Implemented, 7 tools                     | `src/app/api/mcp/route.ts`, `src/lib/mcp/**`, `@modelcontextprotocol/server` 2.6.0 in `package.json`; contract section 15                      |
+| Mobile app                                                | **Not built**                            | Single Next.js app, no monorepo or `apps/` directory                                                                                           |
+| Notification producers                                    | **Not built**                            | Routes read and mark read; nothing creates a notification outside the seed                                                                     |
+| Recurring auto-post                                       | Implemented                              | `src/lib/recurring/**`, `src/app/api/cron/recurring/route.ts`, hourly cron in `vercel.json`                                                    |
 
 ### 2.1 Resolved defects from v1.0
 
@@ -120,20 +120,93 @@ Verified against the code on 2026-12-31.
 4. **`/reset-password` not in the route lists.** Left reachable on purpose, because
    the reset deep link arrives before a session exists.
 
-### 2.2 Known defects open today
+### 2.2 Defects closed on 2027-01-02
 
-1. **`tags` filter is accepted and not applied.** `transactionFilterSchema` allows
-   it; the query ignores it. A caller filtering by tag silently gets unfiltered
-   rows. Named in `src/lib/api/README.md` rather than fixed.
-2. **Cursor pagination is partial.** `transactions` and `notifications` are keyset
-   paginated; `accounts`, `budgets`, `categories`, `loans` and
-   `recurring-transactions` still return bare arrays.
-3. **The rate limiter is in-process.** On N serverless instances the effective
-   limit is N times the configured value, and it resets on redeploy.
-4. **`budgetProgress` runs one aggregate per active budget.** With five budgets
-   that is roughly twelve queries per call, each re-resolving family scope
-   (`src/lib/api/reports.ts:264`).
-5. **No request body size cap** on the REST routes beyond the Server Action limit.
+The five defects v2.1 carried are fixed. Kept here because a "known defects"
+section that quietly loses its entries teaches the next reader that nothing was
+ever wrong, and because each one records what the failure actually looked like.
+
+1. **`tags` filter accepted and ignored.** Fixed earlier, in `5cc5a06`. The filter
+   is applied as an array overlap (`src/lib/api/queries.ts`).
+2. **Cursor pagination was partial.** `accounts`, `budgets`, `categories`, `loans`
+   and `recurring-transactions` returned bare arrays while `transactions` and
+   `notifications` were keyset paginated. All seven lists now paginate on one
+   envelope, with a second cursor shape (`{s, i}`) for lists whose sort key is not
+   a transaction date. The bounded lists default to 100 rows and cap at 500, so a
+   client that never sends `limit` still receives everything it used to get.
+3. **The rate limiter was in-process.** State was a `Map` in module scope, so on N
+   serverless instances the real ceiling was N times the configured value and a
+   redeploy reset every counter. Counters now live in a `rate_limits` table,
+   advanced by one atomic upsert; the table is closed to clients by RLS.
+4. **`budgetProgress` ran one aggregate per active budget**, each re-resolving
+   family scope: about twelve round trips for five budgets. It now resolves each
+   distinct period window once and runs one aggregate per window, which for the
+   common case of several monthly budgets is a single query.
+5. **No request body cap.** Every JSON route called `request.json()`, so any body
+   was buffered and parsed before a handler saw it. All 22 JSON routes now read
+   through one helper with a 64 KB cap enforced on the stream, plus a 415 for a
+   non-JSON content type.
+
+Two further defects were found and fixed while verifying the above:
+
+6. **`/voice` was not a protected route.** It was missing from
+   `PROTECTED_PREFIXES` in `src/proxy.ts`, so an unauthenticated visitor reached a
+   recording screen whose every API call would 401. Found by an e2e assertion, not
+   by reading the code.
+7. **`pnpm test:e2e` had never run.** There was no `playwright.config.ts`, so
+   Playwright's default glob collected the Vitest files and died with "No tests
+   found". CI did not run the script either, so it failed silently for as long as
+   it existed. There is now a config with `testDir: './e2e'`, eight specs covering
+   the auth boundary, and a CI job.
+
+### 2.3 Migrations had drifted from the code
+
+Found on 2027-01-02 while applying `0019`. The production database was two
+migrations behind the repo: `0018` (the MCP audit trail) and `0019` (the shared
+rate limiter) had never been applied.
+
+`0018` is the one that mattered. The audit code was already deployed and running,
+and `recordMcpCall` swallows its own errors by design, so every MCP tool call
+succeeded and wrote no audit row. The trail the plan promised — which token, which
+tool, which arguments, which ids — was empty in production while the settings
+screen had a page to read it. A swallowed error is the right call for the tool
+call and the wrong call for the operator: nothing anywhere said the table was
+missing.
+
+The reason is that `pnpm db:migrate` had never worked on this project. The app
+connects as `app_finance`, which lacked every privilege drizzle-kit needs: `CREATE`
+on the database for its `CREATE SCHEMA IF NOT EXISTS`, `CREATE` on the `drizzle`
+schema for its `CREATE TABLE IF NOT EXISTS`, and `CREATE` on `public` for any
+migration that adds a table. Migrations had been applied by hand, and the last two
+were missed.
+
+Both are applied and verified table by table. `pnpm db:migrate` now works as the
+app user, which is what makes the documented procedure true rather than
+aspirational.
+
+Checking it properly turned up a second and worse defect. Comparing hashes rather
+than counting rows showed **seven migrations applied under a hash their file no
+longer produces**: they were edited after they ran, on or around 2026-07-09,
+before they were committed. Drizzle matches on hash, so it will never re-run them,
+and the changes they gained are simply absent from the database. Every policy,
+enum and function body was checked by hand and matched, with one exception that
+mattered: the `REVOKE ... FROM PUBLIC` statements in `0013` and `0014` never
+landed, so five `SECURITY DEFINER` functions in `public` stayed executable by
+`anon`. Migration `0020` closes that.
+
+Three things to keep from this:
+
+- **A count is not a check.** Counting ledger rows against files passes on the
+  edited-after-apply case, which is the one that actually happened here. The check
+  compares hashes, runs in CI as the `Schema drift` job, and distinguishes "drift"
+  (exit 1) from "could not read the ledger" (exit 2) because those need opposite
+  fixes.
+- **A swallowed write error needs a louder signal somewhere.** The audit recorder
+  is right to swallow; nothing was watching the log it swallowed into.
+- **Postgres checks the privilege before it honours `IF NOT EXISTS`.** A schema
+  that already exists still needs `CREATE` named in the statement that recreates
+  it, so a missing grant reports as a permission error on an object that is
+  already there.
 
 ---
 
@@ -354,8 +427,10 @@ The integration layer that makes the backend independent of any one client.
   a write produces rows a user can see but not edit, or the reverse.
 - No cross-user or cross-family leakage, including through the AI context and
   notification payloads.
-- Auth rate limiting must move to a shared store before horizontal scaling. The
-  in-memory limiter is single-instance.
+- Rate limiting is shared across instances (a `rate_limits` table with an atomic
+  upsert), so the configured ceiling is the real ceiling. The window is fixed
+  rather than sliding: a caller can spend a full budget at the end of one window
+  and a full budget again at the start of the next.
 - No secrets in the repo. `.env.example` holds placeholders only.
 
 ### 4.2 Data integrity
@@ -376,9 +451,12 @@ The integration layer that makes the backend independent of any one client.
 
 ### 4.4 Performance
 
-- List endpoints are paginated and indexed. The transaction list is keyset
-  paginated because offset paging silently duplicates and skips rows when a write
-  lands mid-scroll.
+- Every list endpoint is keyset paginated and indexed. Offset paging silently
+  duplicates and skips rows when a write lands mid-scroll, which for this app is
+  the normal case rather than an edge case.
+- Each endpoint's cursor is built from the same tuple its `ORDER BY` uses, in the
+  same file, because a cursor that disagrees with the sort repeats or skips rows
+  without erroring.
 - Aggregations run in SQL. Fetch-all-then-reduce is a defect, not a style choice.
 - Hot paths get a named budget before they get an optimisation. None of the
   current endpoints has one yet, which is itself a gap.
@@ -460,11 +538,16 @@ that determines whether the product premise holds.
 React Native client on the same REST API. It waits on Phase 2 and Phase 3, because
 building a second client on an unmeasured foundation inherits the holes.
 
-### Phase 5: the gaps named in §2.2
+### Phase 5: the gaps named in §2.2 (complete except notification producers)
 
-Apply the `tags` filter or remove it from the schema, extend cursor pagination,
-move rate limiting to a shared store, fix the `budgetProgress` query pattern, and
-build the notification producers.
+All five v2.1 defects are closed: the `tags` filter applies, every list paginates,
+the rate limiter is shared, `budgetProgress` resolves each window once, and every
+JSON route caps its body. Verifying them found two more, both fixed: `/voice` was
+outside the protected prefixes, and the e2e suite had never run.
+
+What remains in this phase is the notification producers — the budget-alert and
+EMI-reminder logic — which is a product decision about when an alert fires, not a
+code gap.
 
 ---
 

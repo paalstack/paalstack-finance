@@ -14,6 +14,17 @@ const PROTECTED_PREFIXES = [
   '/reports',
   '/settings',
   '/invite',
+  /**
+   * `/voice` was missing here, and the gap was invisible from the code.
+   *
+   * The page renders `VoiceView`, which needs a session for `/api/voice/*`, so an
+   * unauthenticated visitor reached a recording screen whose every request would
+   * 401. Nothing errored at the route level — the proxy simply did not list the
+   * path — and the only way it surfaced was an e2e assertion that every protected
+   * prefix redirects with its `next` param. Found by running that suite, which had
+   * never been executed because the Playwright config did not exist.
+   */
+  '/voice',
 ];
 
 export const proxy = async (request: NextRequest) => {

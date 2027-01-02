@@ -29,8 +29,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A deploy is the last moment a schema mismatch is still cheap to refuse.
+  #
+  # On 2027-01-02 production ran for weeks against a database two migrations
+  # behind the code. The code was deployed and working, the table it wrote to did
+  # not exist, and the writer swallowed its own errors, so the only symptom was an
+  # audit trail that was silently empty. Nothing in this workflow would have
+  # caught it: it builds and ships whatever is on `main`.
+  #
+  # So the deploy waits on this. It runs before the Vercel build, which means a
+  # drifted schema costs one minute instead of a full deploy plus a rollback.
+  #
+  # A separate job rather than a step inside `deploy`: GitHub renders it as its own
+  # check, so a blocked deploy names the schema as the reason instead of showing a
+  # failed "Deploy" that looks like Vercel's fault.
+  schema-drift:
+    name: Schema drift
+    runs-on: ubuntu-latest
+    # Forks get no secrets. Without this the gate fails on every external PR with
+    # a 401 that reads like drift. A fork cannot deploy here anyway, because the
+    # deploy job needs VERCEL_TOKEN.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.23.1'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compare the ledger to the migration files
+        env:
+          # The session pooler (5432). The transaction pooler the app uses at
+          # runtime is not what drizzle or psql use for anything migration-shaped.
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL_SESSION }}
+        run: |
+          set +e
+          pnpm db:check-migrations
+          status=$?
+          set -e
+
+          # Exit 2 is "could not read the ledger": a missing or wrong secret, not
+          # drift. Blocking the deploy is still right, but the message has to say
+          # which, or the next person debugs the schema.
+          if [ "$status" -eq 2 ]; then
+            echo "::error::The migration ledger could not be read, so this deploy cannot be verified. This is a configuration problem, not schema drift. Check that SUPABASE_DB_URL_SESSION is set and points at the session pooler (port 5432)."
+            exit 1
+          fi
+
+          if [ "$status" -eq 1 ]; then
+            echo "::error::The database schema disagrees with the migration files. Apply the pending migrations before deploying, or the app will run against a schema it does not expect."
+            exit 1
+          fi
+
+          exit "$status"
+
   deploy:
     name: ${{ github.ref == 'refs/heads/main' && 'Production Deploy' || 'Preview Deploy' }}
+    needs: schema-drift
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write # needed to post preview URL comment on PRs

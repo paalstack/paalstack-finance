@@ -28,7 +28,7 @@ import {
 } from '@/lib/db/schema';
 import { ForbiddenError } from '@/lib/utils/error';
 
-import { type CursorPayload } from './pagination';
+import { type CursorPayload, type ListCursor, DEFAULT_LIST_LIMIT } from './pagination';
 
 /**
  * Server-side reads for the REST layer.
@@ -235,7 +235,64 @@ export const findTransaction = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-export const listAccounts = async (userId: string, familyId?: string | null) => {
+/**
+ * Keyset predicate for an ascending `(key..., id)` sort.
+ *
+ * Built as `(a, b, c) > ($1, $2, $3)` rather than nested ORs, for the same
+ * reason as the transaction cursor: a Postgres row comparison is one composite
+ * comparison that can use the index, while the OR form plans as several range
+ * scans.
+ *
+ * The key values arrive as JSON, so each one is cast explicitly. Without the
+ * cast Postgres infers `text` for every parameter and refuses the comparison
+ * against `boolean` or `timestamp` columns.
+ *
+ * Deliberately no `IS NULL` branch. Every key used with this helper is a
+ * `NOT NULL` column (see each `*Cursor` below), so the predicate is a single
+ * row comparison and a nullable key cannot quietly turn into a skipped page. A
+ * future nullable key needs the extra branch added here, not a cursor shape
+ * change.
+ */
+const listCursorPredicate = (
+  columns: [AnyColumn, ...AnyColumn[]],
+  types: [string, ...string[]],
+  cursor: ListCursor
+): SQL => {
+  /**
+   * `cursor.i` is appended to the value list, not read from `cursor.s`.
+   *
+   * The caller passes every column of the sort key, and `id` is always the last
+   * one, so the right-hand side needs one more value than `cursor.s` holds. The
+   * first version forgot it and Postgres rejected the statement with "unequal
+   * number of entries in row expressions" — a 500 on every page after the first,
+   * which the accounts test caught because accounts use a hand-written predicate
+   * and categories use this one.
+   */
+  const left = sql.join(
+    columns.map((column) => sql`${column}`),
+    sql`, `
+  );
+  const values = [...cursor.s, cursor.i];
+  const right = sql.join(
+    values.map((value, index) => sql`${value}::${sql.raw(types[index] ?? 'text')}`),
+    sql`, `
+  );
+
+  return sql`(${left}) > (${right})`;
+};
+
+/** Cursor for an account row, matching the `isDefault desc, name asc, id asc` sort. */
+export const accountCursor = (row: {
+  isDefault: boolean;
+  name: string;
+  id: string;
+}): ListCursor => ({ s: [row.isDefault, row.name], i: row.id });
+
+export const listAccounts = async (
+  userId: string,
+  familyId?: string | null,
+  options: { limit?: number; cursor?: ListCursor | null } = {}
+) => {
   const familyIds = await readableFamilyIds(userId);
   const filters: SQL[] = [
     readableScope(accounts.userId, accounts.familyId, userId, familyIds),
@@ -245,11 +302,22 @@ export const listAccounts = async (userId: string, familyId?: string | null) => 
   const family = familyNarrowing(accounts.familyId, familyId);
   if (family) filters.push(family);
 
+  if (options.cursor) {
+    // `is_default` is descending, so its half of the comparison flips to `<`.
+    // The predicate is written out rather than generated: a row comparison cannot
+    // mix directions, and mixing them silently is how a page repeats a row.
+    const [isDefault, name] = options.cursor.s;
+    filters.push(
+      sql`(${accounts.isDefault} < ${isDefault}::boolean OR (${accounts.isDefault} = ${isDefault}::boolean AND (${accounts.name}, ${accounts.id}) > (${name}::text, ${options.cursor.i}::uuid)))`
+    );
+  }
+
   return db
     .select()
     .from(accounts)
     .where(and(...filters))
-    .orderBy(desc(accounts.isDefault), asc(accounts.name));
+    .orderBy(desc(accounts.isDefault), asc(accounts.name), asc(accounts.id))
+    .limit(options.limit ?? DEFAULT_LIST_LIMIT);
 };
 
 export const findAccount = async (userId: string, id: string) => {
@@ -264,18 +332,36 @@ export const findAccount = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-export const listBudgets = async (userId: string, familyId?: string | null) => {
+/** Cursor for a budget row, matching the `startDate desc, id asc` sort. */
+export const budgetCursor = (row: { startDate: Date; id: string }): ListCursor => ({
+  s: [row.startDate.toISOString()],
+  i: row.id,
+});
+
+export const listBudgets = async (
+  userId: string,
+  familyId?: string | null,
+  options: { limit?: number; cursor?: ListCursor | null } = {}
+) => {
   const familyIds = await readableFamilyIds(userId);
   const filters: SQL[] = [readableScope(budgets.userId, budgets.familyId, userId, familyIds)];
 
   const family = familyNarrowing(budgets.familyId, familyId);
   if (family) filters.push(family);
 
+  if (options.cursor) {
+    const [startDate] = options.cursor.s;
+    filters.push(
+      sql`(${budgets.startDate} < ${startDate}::timestamptz OR (${budgets.startDate} = ${startDate}::timestamptz AND ${budgets.id} > ${options.cursor.i}::uuid))`
+    );
+  }
+
   return db
     .select()
     .from(budgets)
     .where(and(...filters))
-    .orderBy(desc(budgets.startDate));
+    .orderBy(desc(budgets.startDate), asc(budgets.id))
+    .limit(options.limit ?? DEFAULT_LIST_LIMIT);
 };
 
 export const findBudget = async (userId: string, id: string) => {
@@ -290,22 +376,42 @@ export const findBudget = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-/**
- * Categories are per-user with a set of seeded system rows (`isSystem`). The
- * system rows have no owner in the usual sense, so they are always readable: a
- * caller who cannot see the system categories cannot categorise anything.
+/** Cursor for a category row, matching `sortOrder asc, name asc, id asc`.
  *
- * No `familyId` filter: categories are not family-scoped in the schema, so
- * accepting the param and ignoring it would be a lie, and rejecting it would
- * break a client that sends the same filter set to every endpoint. It is
- * accepted and documented as not applicable.
+ * `sortOrder` is the seeded ordering and it is not unique — several system rows
+ * share it — so `name` is a real part of the key rather than padding, and `id`
+ * makes the key total. A cursor carrying only `sortOrder` would repeat every row
+ * that shares one.
  */
-export const listCategories = async (userId: string) =>
-  db
+export const categoryCursor = (row: {
+  sortOrder: number;
+  name: string;
+  id: string;
+}): ListCursor => ({ s: [row.sortOrder, row.name], i: row.id });
+
+export const listCategories = async (
+  userId: string,
+  options: { limit?: number; cursor?: ListCursor | null } = {}
+) => {
+  const filters: SQL[] = [or(eq(categories.userId, userId), eq(categories.isSystem, true)) as SQL];
+
+  if (options.cursor) {
+    filters.push(
+      listCursorPredicate(
+        [categories.sortOrder, categories.name, categories.id],
+        ['integer', 'text', 'uuid'],
+        options.cursor
+      )
+    );
+  }
+
+  return db
     .select()
     .from(categories)
-    .where(or(eq(categories.userId, userId), eq(categories.isSystem, true)))
-    .orderBy(asc(categories.sortOrder), asc(categories.name));
+    .where(and(...filters))
+    .orderBy(asc(categories.sortOrder), asc(categories.name), asc(categories.id))
+    .limit(options.limit ?? DEFAULT_LIST_LIMIT);
+};
 
 export const findCategory = async (userId: string, id: string) => {
   const [row] = await db
@@ -318,18 +424,30 @@ export const findCategory = async (userId: string, id: string) => {
   return row ?? null;
 };
 
-export const listLoans = async (userId: string, familyId?: string | null) => {
+export const listLoans = async (
+  userId: string,
+  familyId?: string | null,
+  options: { limit?: number; cursor?: ListCursor | null } = {}
+) => {
   const familyIds = await readableFamilyIds(userId);
   const filters: SQL[] = [readableScope(loans.userId, loans.familyId, userId, familyIds)];
 
   const family = familyNarrowing(loans.familyId, familyId);
   if (family) filters.push(family);
 
+  if (options.cursor) {
+    const [createdAt] = options.cursor.s;
+    filters.push(
+      sql`(${loans.createdAt} < ${createdAt}::timestamptz OR (${loans.createdAt} = ${createdAt}::timestamptz AND ${loans.id} > ${options.cursor.i}::uuid))`
+    );
+  }
+
   return db
     .select()
     .from(loans)
     .where(and(...filters))
-    .orderBy(desc(loans.createdAt));
+    .orderBy(desc(loans.createdAt), asc(loans.id))
+    .limit(options.limit ?? DEFAULT_LIST_LIMIT);
 };
 
 export const findLoan = async (userId: string, id: string) => {
@@ -362,13 +480,43 @@ export const listLoanPayments = async (userId: string, loanId: string) => {
     .orderBy(desc(loanPayments.paymentDate), desc(loanPayments.createdAt));
 };
 
-/** Recurring rows are personal only — the table has no `family_id`. */
-export const listRecurringTransactions = async (userId: string) =>
-  db
+export const loanCursor = (row: { createdAt: Date; id: string }): ListCursor => ({
+  s: [row.createdAt.toISOString()],
+  i: row.id,
+});
+
+/**
+ * Cursor for a recurring row, matching `nextRunDate asc, id asc`.
+ *
+ * Recurring rows are personal only — the table has no `family_id` — and they sort
+ * by when they next run, not when they were created, because that is the order
+ * the screen shows and the order a person thinks in: what is due next.
+ */
+export const recurringCursor = (row: { nextRunDate: string; id: string }): ListCursor => ({
+  s: [row.nextRunDate],
+  i: row.id,
+});
+
+export const listRecurringTransactions = async (
+  userId: string,
+  options: { limit?: number; cursor?: ListCursor | null } = {}
+) => {
+  const filters: SQL[] = [eq(recurringTransactions.userId, userId)];
+
+  if (options.cursor) {
+    const [nextRunDate] = options.cursor.s;
+    filters.push(
+      sql`(${recurringTransactions.nextRunDate} > ${nextRunDate}::date OR (${recurringTransactions.nextRunDate} = ${nextRunDate}::date AND ${recurringTransactions.id} > ${options.cursor.i}::uuid))`
+    );
+  }
+
+  return db
     .select()
     .from(recurringTransactions)
-    .where(eq(recurringTransactions.userId, userId))
-    .orderBy(asc(recurringTransactions.nextRunDate));
+    .where(and(...filters))
+    .orderBy(asc(recurringTransactions.nextRunDate), asc(recurringTransactions.id))
+    .limit(options.limit ?? DEFAULT_LIST_LIMIT);
+};
 
 export const findRecurringTransaction = async (userId: string, id: string) => {
   const [row] = await db
