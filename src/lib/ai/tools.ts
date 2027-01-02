@@ -2,10 +2,16 @@ import { tool } from 'ai';
 import { and, asc, eq, gte, lte, sql, sum } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { loadCalendarMonth } from '@/lib/cashflow/calendar-query';
+import { loadDebtPlan } from '@/lib/cashflow/debt-query';
+import { buildHomeSummary } from '@/lib/cashflow/home';
+import { loadLeakAudit } from '@/lib/cashflow/leak-query';
+import { formatMinor } from '@/lib/cashflow/money';
 import { db } from '@/lib/db';
 import { budgets, categories, loans, transactions } from '@/lib/db/schema';
 import { roundCurrency, sumAmounts } from '@/lib/utils/currency';
 import { getBudgetPeriodRange, getCurrentMonthRange, toISODateString } from '@/lib/utils/date';
+import { todayInIndia } from '@/lib/utils/today';
 
 import { cacheFinanceQuery } from './cache';
 
@@ -293,6 +299,204 @@ export const createFinanceTools = (userId: string) => ({
           : 0;
 
       return { trend, avgSavingsRate };
+    },
+  }),
+
+  /**
+   * The guardian tools.
+   *
+   * Everything above this point answers "what did I spend". These four answer the
+   * question the product is named for, and without them the assistant's prompt was
+   * making a promise its tool set could not keep: it was told to lead with safe-to-spend
+   * and the bounce risk, and it had no way to read either.
+   *
+   * Every one of them calls the same tested engine the home screen calls. Nothing here
+   * computes money. That is the rule the whole product rests on - the ledger decides,
+   * the model only writes sentences - and a tool that did its own arithmetic would be
+   * the one place it could be broken without a test noticing.
+   *
+   * Money comes back as a display string *and* as paise, because the model reads the
+   * display string and a future caller may need the exact value. The prompt forbids
+   * stating any figure that a tool did not return, so both shapes are safe.
+   */
+  getSafeToSpend: tool({
+    description:
+      'The guardian summary: what is safe to spend today, the next debit and whether the balance covers it, the projected low before salary, and the single next action. Use this FIRST for any question about whether the user can afford something, how they are doing this month, or what they should do next.',
+    inputSchema: z.object({}),
+    execute: async () => {
+      const summary = await buildHomeSummary(userId);
+
+      if (summary.isEmpty) {
+        return {
+          hasAccounts: false,
+          message:
+            'This user has no accounts yet, so there is no forecast to make. Say that plainly rather than reporting zeros.',
+        };
+      }
+
+      return {
+        hasAccounts: true,
+        today: summary.today,
+        currency: summary.currency,
+        safeToSpend: summary.safeToSpendDisplay,
+        safeToSpendSentence: summary.safeToSpendSentence,
+        daysUntilSalary: summary.daysUntilSalary,
+        nextSalaryDate: summary.nextSalaryDate,
+        nextDebit: summary.nextDebit
+          ? {
+              name: summary.nextDebit.name,
+              kind: summary.nextDebit.kind,
+              amount: formatMinor(Number(summary.nextDebit.amount), {
+                currency: summary.currency,
+              }),
+              dueDate: summary.nextDebit.dueDate,
+              daysUntil: summary.nextDebit.daysUntil,
+              risk: summary.nextDebit.risk,
+              shortfall: summary.nextDebit.shortfall
+                ? formatMinor(Number(summary.nextDebit.shortfall), {
+                    currency: summary.currency,
+                  })
+                : null,
+            }
+          : null,
+        projectedLow: summary.projectedLowDisplay,
+        projectedLowDate: summary.projectedLowDate,
+        projectedLowConfidence: summary.projectedLowConfidence,
+        shortfallDate: summary.shortfallDate,
+        fundingNeeded: summary.fundingNeededDisplay,
+        totalBalance: summary.totalBalanceDisplay,
+        committedUntilSalary: summary.committedUntilSalaryDisplay,
+        atRiskCount: summary.atRiskCount,
+        nextAction: {
+          urgency: summary.action.urgency,
+          title: summary.action.title,
+          detail: summary.action.detail,
+          costIfIgnored: summary.action.costIfIgnoredDisplay,
+        },
+      };
+    },
+  }),
+
+  getUpcomingObligations: tool({
+    description:
+      "Get every EMI, credit card, rent, bill, SIP and insurance payment due in a given month, with the total per kind. Use this for 'what is due this month', 'when is my next EMI', or before answering whether a specific date is clear.",
+    inputSchema: z.object({
+      month: z
+        .string()
+        .regex(/^\d{4}-\d{2}$/)
+        .optional()
+        .describe('Month as YYYY-MM. Defaults to the current month in India.'),
+    }),
+    execute: async ({ month }) => {
+      const calendar = await loadCalendarMonth(userId, { month, today: todayInIndia() });
+      const currency = 'INR';
+
+      return {
+        month: calendar.month,
+        from: calendar.from,
+        to: calendar.to,
+        total: formatMinor(calendar.total, { currency }),
+        remainingFromToday: formatMinor(calendar.remainingTotal, { currency }),
+        byKind: Object.fromEntries(
+          Object.entries(calendar.totalsByKind)
+            .filter(([, amount]) => amount > 0)
+            .map(([kind, amount]) => [kind, formatMinor(amount, { currency })])
+        ),
+        /** Capped at 60: a month with more rows than that is a schedule, not a list. */
+        entries: calendar.entries.slice(0, 60).map((entry) => ({
+          name: entry.name,
+          kind: entry.kind,
+          amount: formatMinor(entry.amount, { currency }),
+          dueDate: entry.dueDate,
+          daysUntil: entry.daysUntil,
+          isPast: entry.isPast,
+          posted: entry.posted,
+        })),
+        truncated: calendar.truncated || calendar.entries.length > 60,
+      };
+    },
+  }),
+
+  getDebtPlan: tool({
+    description:
+      "Get the payoff order across all active loans, the total outstanding, the interest left to pay, and what an extra payment now would save on the costliest loan. Use this for 'which loan should I clear first', 'how much interest am I paying', or 'should I prepay'.",
+    inputSchema: z.object({
+      strategy: z
+        .enum(['avalanche', 'snowball'])
+        .default('avalanche')
+        .describe(
+          'Avalanche clears the highest rate first and costs least. Snowball clears the smallest balance first.'
+        ),
+    }),
+    execute: async ({ strategy }) => {
+      const plan = await loadDebtPlan(userId, { strategy });
+
+      return {
+        strategy: plan.strategy,
+        currency: plan.currency,
+        totalOutstanding: plan.totalOutstandingDisplay,
+        monthlyEmis: plan.monthlyOutflowDisplay,
+        interestRemaining: plan.baselineInterestDisplay,
+        monthsAtCurrentEmi: plan.baselineMonths,
+        order: plan.order.map((loan) => ({
+          rank: loan.rank,
+          name: loan.name,
+          annualRatePercent: loan.annualRate,
+          outstanding: loan.outstandingDisplay,
+          emi: loan.emiDisplay,
+          monthsRemaining: loan.monthsRemaining,
+          interestRemaining: loan.totalInterestDisplay,
+          /** True when the EMI does not cover the interest and the loan never closes. */
+          neverRepays: loan.neverRepaid,
+        })),
+        prepaymentExample: plan.prepaymentExample
+          ? {
+              loanName: plan.prepaymentExample.loanName,
+              amount: plan.prepaymentExample.amountDisplay,
+              interestSaved: plan.prepaymentExample.interestSavedDisplay,
+              monthsSaved: plan.prepaymentExample.monthsSaved,
+              breakEvenAnnualReturnPercent: plan.prepaymentExample.breakEvenAnnualReturnPercent,
+              note: 'This is the arithmetic only. State it as a comparison and stop: prepaying this loan is equivalent to a guaranteed return at that rate. Do not tell the user which to choose.',
+            }
+          : null,
+      };
+    },
+  }),
+
+  getSubscriptionLeaks: tool({
+    description:
+      "Find repeating, stable-amount charges that look unused, with the monthly and annual cost. Use this for 'where is my money leaking', 'what subscriptions am I paying for', or when the user asks how to free up money.",
+    inputSchema: z.object({}),
+    execute: async () => {
+      const audit = await loadLeakAudit(userId, todayInIndia());
+
+      if (audit.insufficientHistory) {
+        return {
+          insufficientHistory: true,
+          message:
+            'There is not enough transaction history to judge subscriptions yet. Say that rather than guessing.',
+        };
+      }
+
+      return {
+        insufficientHistory: false,
+        monthlyTotal: formatMinor(audit.monthlyTotal, { currency: 'INR' }),
+        annualTotal: formatMinor(audit.annualTotal, { currency: 'INR' }),
+        count: audit.candidates.length,
+        candidates: audit.candidates.slice(0, 10).map((candidate) => ({
+          name: candidate.name,
+          amount: formatMinor(candidate.amount, { currency: candidate.currency }),
+          frequency: candidate.frequency,
+          monthlyEquivalent: formatMinor(candidate.monthlyEquivalent, {
+            currency: candidate.currency,
+          }),
+          annualCost: formatMinor(candidate.annualCost, { currency: candidate.currency }),
+          lastChargedOn: candidate.lastChargedOn,
+          occurrences: candidate.occurrences,
+          reason: candidate.reason,
+          confidence: candidate.confidence,
+        })),
+      };
     },
   }),
 });
