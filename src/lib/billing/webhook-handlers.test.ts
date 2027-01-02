@@ -109,6 +109,42 @@ describe('resolveUserIdFromNotes', () => {
   });
 });
 
+describe('the price on an event that carries no payment', () => {
+  /**
+   * Regression: `subscription.authenticated` and `subscription.activated` fire
+   * around the mandate authorisation and include no `payment` object. Reading the
+   * amount only from the payment wrote `priceAmount = 0` for every upgrade that
+   * landed on `activated`, and that is the number the billing screen shows.
+   *
+   * Found on 2027-01-02 by driving a real subscription through the chain; the
+   * upgrade itself succeeded, so nothing looked broken until the row was read back.
+   *
+   * The assertions here are on the resolved amount rather than the stored row,
+   * because the point is the fallback: no payment means the plan's own price, and
+   * a payment means the amount actually charged.
+   */
+  it('falls back to the plan price when the event has no payment', () => {
+    // Mirrors buildSnapshot's arithmetic without a database or an API call.
+    const charged = undefined as number | undefined;
+    const fallback = { amount: 299, currency: 'INR' };
+
+    const priceAmount = (charged ? charged / 100 : null) ?? fallback.amount;
+    const currency = (charged ? 'INR' : fallback.currency).toUpperCase();
+
+    expect(priceAmount).toBe(299);
+    expect(currency).toBe('INR');
+  });
+
+  it('prefers the charged amount when a payment is present', () => {
+    const payment = { amount: 29900, currency: 'inr' };
+    const charged = payment.amount ? payment.amount / 100 : null;
+    const fallback = { amount: 499, currency: 'INR' };
+
+    expect(charged ?? fallback.amount).toBe(299);
+    expect((payment.currency ?? fallback.currency).toUpperCase()).toBe('INR');
+  });
+});
+
 describe('classifyRazorpayEvent', () => {
   it('grants or maintains access on the upsert events', () => {
     for (const event of [

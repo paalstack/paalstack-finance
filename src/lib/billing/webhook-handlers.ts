@@ -1,7 +1,7 @@
 import { captureServerEvent } from '@/lib/analytics/posthog-server';
 import { logger } from '@/lib/utils/logger';
 
-import { resolvePlanFromRazorpayPlanId } from './plans';
+import { fetchPlanAmount, resolvePlanFromRazorpayPlanId } from './plans';
 import {
   revertSubscriptionToFree,
   upsertSubscriptionFromRazorpay,
@@ -100,11 +100,11 @@ export const resolveUserIdFromNotes = (entity: RazorpaySubscriptionEntity): stri
   return typeof userId === 'string' && userId.length > 0 ? userId : null;
 };
 
-const buildSnapshot = (
+const buildSnapshot = async (
   userId: string,
   entity: RazorpaySubscriptionEntity,
   payment: { amount?: number; currency?: string } | undefined
-): RazorpaySubscriptionSnapshot | null => {
+): Promise<RazorpaySubscriptionSnapshot | null> => {
   const resolved = resolvePlanFromRazorpayPlanId(entity.plan_id);
   if (!resolved) {
     logger.warn('[billing/webhook] Subscription plan does not match any configured plan', {
@@ -115,6 +115,23 @@ const buildSnapshot = (
 
   const status = mapRazorpayStatus(entity.status);
 
+  /**
+   * Where the price comes from, and why it is not just the payment.
+   *
+   * `subscription.authenticated` and `subscription.activated` fire around the
+   * mandate authorisation, and neither payload includes a `payment` object — the
+   * first charge may not have settled yet. Taking the amount only from
+   * `payload.payload.payment` therefore wrote `priceAmount = 0` for every upgrade
+   * that arrived on `activated`, which is the number the billing screen renders.
+   * Found by driving a real subscription through the chain on 2027-01-02.
+   *
+   * So the payment wins when present (it is the amount actually charged), and the
+   * plan's own price is the fallback. The plan price is authoritative: it is what
+   * Razorpay bills against, and plans are immutable.
+   */
+  const charged = payment?.amount ? payment.amount / 100 : null;
+  const fallback = charged === null ? await fetchPlanAmount(entity.plan_id) : null;
+
   return {
     userId,
     plan: resolved.plan,
@@ -122,13 +139,8 @@ const buildSnapshot = (
     status,
     providerCustomerId: entity.customer_id ?? null,
     providerSubscriptionId: entity.id,
-    /**
-     * The charged amount, when Razorpay includes a payment. Falls back to 0 rather
-     * than guessing from the plan, because a wrong number here is what a customer
-     * sees on a receipt. `priceAmount` is informational; nothing gates on it.
-     */
-    priceAmount: payment?.amount ? payment.amount / 100 : 0,
-    currency: (payment?.currency ?? 'INR').toUpperCase(),
+    priceAmount: charged ?? fallback?.amount ?? 0,
+    currency: (payment?.currency ?? fallback?.currency ?? 'INR').toUpperCase(),
     currentPeriodStart: fromUnix(entity.current_start),
     currentPeriodEnd: fromUnix(entity.current_end),
     /**
@@ -198,7 +210,7 @@ const handleSubscriptionUpserted = async (payload: RazorpayWebhookPayload): Prom
     return;
   }
 
-  const snapshot = buildSnapshot(userId, entity, payload.payload.payment?.entity);
+  const snapshot = await buildSnapshot(userId, entity, payload.payload.payment?.entity);
   if (!snapshot) return;
 
   await upsertSubscriptionFromRazorpay(snapshot);
