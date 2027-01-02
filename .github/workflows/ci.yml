@@ -165,12 +165,50 @@ jobs:
   # default glob collected the Vitest files and died with "No tests found". A
   # script CI never runs is a script nobody notices is broken, so it runs here.
   #
-  # The specs cover the auth boundary only, which needs no database or session:
-  # unauthenticated redirects, 401 in the error envelope, the body cap, health.
+  # Two suites now, and they need different things:
+  #
+  #   - `auth-boundary.spec.ts` needs nothing: no session, no database. It covers
+  #     redirects, 401 in the envelope, the body cap, health.
+  #   - `billing-webhook.spec.ts` needs a real database and the webhook secret,
+  #     because it posts a genuinely signed payload at the running server and then
+  #     reads the subscription row back. That is the one billing path which can be
+  #     exercised without a Supabase session - the webhook is authenticated by
+  #     signature, not by a user - and it is the path that actually grants access.
+  #
+  # So the job now runs the same Postgres the unit tests use, bootstrapped and
+  # migrated the same way. The specs skip when the variables are absent, which is
+  # why the last step asserts they did not: a green job where every billing case
+  # quietly skipped is the exact failure this job was created to stop.
   e2e:
     name: E2E
     needs: [build]
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: ratelimit
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:55432/ratelimit
+      # Not a real credential and not a secret to protect: the webhook path only
+      # ever *verifies* an HMAC, it never calls Razorpay. The specs sign their own
+      # payloads with this value, which is the point - a fixed value in the workflow
+      # is what makes the signature check testable at all.
+      RAZORPAY_WEBHOOK_SECRET: whsec_e2e_fixed_test_value
+      RAZORPAY_KEY_ID: rzp_test_e2e0000000000
+      RAZORPAY_KEY_SECRET: e2e_test_key_secret
+      RAZORPAY_PLAN_PRO_MONTHLY: plan_e2e_pro_monthly
+      RAZORPAY_PLAN_PRO_YEARLY: plan_e2e_pro_yearly
+      RAZORPAY_PLAN_FAMILY_MONTHLY: plan_e2e_family_monthly
+      RAZORPAY_PLAN_FAMILY_YEARLY: plan_e2e_family_yearly
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -179,9 +217,27 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+
+      # The bare image has no `authenticated` role and no `auth.uid()`, which every
+      # RLS policy needs, so the schema is built the same way the unit-test job
+      # builds it: bootstrap the Supabase stubs, then run the real migration chain.
+      - name: Create the Supabase roles and auth stubs
+        run: psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/ci-db-bootstrap.sql
+
+      - name: Apply migrations
+        run: pnpm db:migrate
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium
+
+      # The spec itself throws when a required variable is missing and CI is set,
+      # so a misconfigured job fails here rather than reporting a green run full of
+      # silent skips. That check lives in the spec, not in a step that greps the
+      # HTML report, because grepping generated markup is a test of the reporter.
       - run: pnpm test:e2e
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

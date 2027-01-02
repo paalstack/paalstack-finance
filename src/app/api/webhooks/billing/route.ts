@@ -79,8 +79,21 @@ export const POST = async (request: NextRequest) => {
      * A handler failure is a 500 on purpose: it means we could not apply a verified
      * event, which is exactly the case where a Razorpay retry is the right outcome.
      */
+    /**
+     * The cause, not only Drizzle's wrapper.
+     *
+     * Drizzle's message is `Failed query: insert into "subscriptions" ...` plus the
+     * parameter list - which names the statement and says nothing about why it
+     * failed. A foreign-key violation and a bad enum both read identically, and
+     * the first attempt at debugging this e2e failure went to the wrong place
+     * because of it. `cause.code` is the Postgres SQLSTATE (23503 is a foreign key,
+     * 22P02 an invalid input value), which is the one field that identifies it.
+     */
+    const cause = (err as { cause?: { message?: string; code?: string } }).cause;
     logger.error('[webhooks/billing] Verified event could not be handled', {
-      error: err instanceof Error ? err.message : err,
+      error:
+        (cause?.message ?? (err instanceof Error ? err.message : String(err))) +
+        (cause?.code ? ` (${cause.code})` : ''),
     });
     return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 });
   }

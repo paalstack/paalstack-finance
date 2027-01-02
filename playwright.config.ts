@@ -70,6 +70,25 @@ export default defineConfig({
       // never a real connection.
       SKIP_ENV_VALIDATION: 'true',
       NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3100',
+
+      /**
+       * The test database, when there is one, and this line is load-bearing.
+       *
+       * Without it `next start` loads `.env.local`, and on this machine that file
+       * points at the production Supabase project. The billing spec seeds its
+       * fixture with `TEST_DATABASE_URL` and the server then wrote to a different
+       * database, so every case failed with a foreign-key violation that looked
+       * like a bug in the webhook. Nothing was written to production only because
+       * the fixture row was not there to reference - a test that happened to be
+       * harmless rather than one that was safe.
+       *
+       * Passing it explicitly means the server under test always talks to the same
+       * database the spec reads from. It is spread conditionally rather than set to
+       * `undefined`, because Playwright types `env` as `Record<string, string>` and
+       * a present-but-undefined key fails the type check. Unset means the key is
+       * absent, which is exactly the previous behaviour.
+       */
+      ...(process.env.TEST_DATABASE_URL ? { DATABASE_URL: process.env.TEST_DATABASE_URL } : {}),
     },
   },
 });
