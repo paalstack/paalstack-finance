@@ -59,7 +59,7 @@ export type RazorpayWebhookPayload = {
  *     so it maps to `expired`; the caller downgrades the plan on this event rather
  *     than leaving a dead card on a paid plan.
  */
-const mapStatus = (status: string): SubscriptionStatus => {
+export const mapRazorpayStatus = (status: string): SubscriptionStatus => {
   switch (status) {
     case 'active':
       return 'active';
@@ -92,7 +92,7 @@ const fromUnix = (value: number | null | undefined): Date | null =>
  * back. Razorpay can send `notes` as an empty array when nothing was set, so the
  * shape is checked rather than assumed.
  */
-const resolveUserId = (entity: RazorpaySubscriptionEntity): string | null => {
+export const resolveUserIdFromNotes = (entity: RazorpaySubscriptionEntity): string | null => {
   const notes = entity.notes;
   if (!notes || Array.isArray(notes)) return null;
 
@@ -113,7 +113,7 @@ const buildSnapshot = (
     return null;
   }
 
-  const status = mapStatus(entity.status);
+  const status = mapRazorpayStatus(entity.status);
 
   return {
     userId,
@@ -164,6 +164,23 @@ const UPSERT_EVENTS = new Set([
   'subscription.pending',
 ]);
 
+/**
+ * What a webhook event should do, as a pure decision.
+ *
+ * Extracted so it can be tested without a database or a live account, and because
+ * the three outcomes are the whole contract: `upsert` grants or maintains access,
+ * `end` takes it away, and `ignore` must still answer 200 - Razorpay retries any
+ * non-2xx, so an unhandled type reported as an error becomes a retry loop for an
+ * event that will never be processable.
+ */
+export type RazorpayEventAction = 'upsert' | 'end' | 'ignore';
+
+export const classifyRazorpayEvent = (event: string): RazorpayEventAction => {
+  if (UPSERT_EVENTS.has(event)) return 'upsert';
+  if (ENDING_EVENTS.has(event)) return 'end';
+  return 'ignore';
+};
+
 const handleSubscriptionUpserted = async (payload: RazorpayWebhookPayload): Promise<void> => {
   const entity = payload.payload.subscription?.entity;
   if (!entity) {
@@ -173,7 +190,7 @@ const handleSubscriptionUpserted = async (payload: RazorpayWebhookPayload): Prom
     return;
   }
 
-  const userId = resolveUserId(entity);
+  const userId = resolveUserIdFromNotes(entity);
   if (!userId) {
     logger.error('[billing/webhook] Subscription event without a resolvable userId', {
       subscriptionId: entity.id,
@@ -208,7 +225,7 @@ const handleSubscriptionEnded = async (payload: RazorpayWebhookPayload): Promise
   const entity = payload.payload.subscription?.entity;
   if (!entity) return;
 
-  const userId = resolveUserId(entity);
+  const userId = resolveUserIdFromNotes(entity);
   if (!userId) {
     logger.error('[billing/webhook] Ending event without a resolvable userId', {
       subscriptionId: entity.id,
@@ -240,15 +257,14 @@ const handleSubscriptionEnded = async (payload: RazorpayWebhookPayload): Promise
 export const handleRazorpayWebhookEvent = async (
   payload: RazorpayWebhookPayload
 ): Promise<void> => {
-  if (UPSERT_EVENTS.has(payload.event)) {
-    await handleSubscriptionUpserted(payload);
-    return;
+  switch (classifyRazorpayEvent(payload.event)) {
+    case 'upsert':
+      await handleSubscriptionUpserted(payload);
+      return;
+    case 'end':
+      await handleSubscriptionEnded(payload);
+      return;
+    default:
+      logger.debug(`[billing/webhook] Ignoring unhandled event type: ${payload.event}`);
   }
-
-  if (ENDING_EVENTS.has(payload.event)) {
-    await handleSubscriptionEnded(payload);
-    return;
-  }
-
-  logger.debug(`[billing/webhook] Ignoring unhandled event type: ${payload.event}`);
 };
