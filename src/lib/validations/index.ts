@@ -8,3 +8,4 @@ export * from './loan';
 export * from './recurring-transaction';
 export * from './ai';
 export * from './billing';
+export * from './cashflow';
