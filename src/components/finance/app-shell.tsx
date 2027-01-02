@@ -8,17 +8,31 @@ import { type ReactNode } from 'react';
 import { signOutAction } from '@/lib/actions/auth-actions';
 import { useFinanceStore } from '@/store/finance';
 
+/**
+ * The sidebar, in the order the product is used rather than the order the app was
+ * built.
+ *
+ * Home first, because it is the guardian. Calendar second, because the next debit is
+ * the second question. The historical screens are below a divider of sorts by their
+ * placement: they are still there and still useful, but they are not what the user
+ * came for, and putting them first is how an app drifts back into being a dashboard.
+ */
 const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Dashboard' },
+  { href: '/home', label: 'Home' },
+  { href: '/calendar', label: 'Calendar' },
   { href: '/voice', label: 'Voice' },
+  { href: '/import', label: 'Import' },
   { href: '/assistant', label: 'Assistant' },
   { href: '/accounts', label: 'Accounts' },
   { href: '/transactions', label: 'Transactions' },
   { href: '/categories', label: 'Categories' },
   { href: '/budgets', label: 'Budgets' },
   { href: '/loans', label: 'Loans & EMI' },
+  { href: '/debt', label: 'Debt plan' },
+  { href: '/dashboard', label: 'Dashboard' },
   { href: '/reports', label: 'Reports' },
   { href: '/settings/family', label: 'Family' },
+  { href: '/settings/cashflow', label: 'Guardian' },
   { href: '/settings/assistant', label: 'Assistant' },
   { href: '/settings/billing', label: 'Billing' },
 ] as const;
@@ -42,7 +56,7 @@ export const AppShell = ({ user, children }: AppShellProps) => {
         <div className="flex h-14 items-center justify-between px-3">
           {sidebarOpen && (
             <span className="text-primary truncate text-sm font-bold tracking-tight">
-              Paalstack Finance
+              PaalMoney
             </span>
           )}
           <button
