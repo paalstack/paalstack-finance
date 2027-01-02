@@ -311,3 +311,41 @@ describe('hasMalformedGrouping', () => {
     expect(hasMalformedGrouping('மூவாயிரம் ரூபாய் வீட்டு வாடகை கொடுத்தேன்')).toBe(false);
   });
 });
+
+/**
+ * The lexicon was written from the recording pack's own word forms, which is
+ * circular: it only knew the spellings the prompt author used. Run against
+ * IndicConformer's Tamil model, six of nineteen clips came back with a numeral
+ * the lexicon did not have, so `spokenNumbers` reported no number and the guard
+ * refused a transaction it had extracted correctly.
+ */
+describe('Tamil numeral spellings a real recogniser returns', () => {
+  it('reads the degraded form of 500', () => {
+    expect(spokenNumbers('ஐநூறு ரூபாய் காய்கறி வாங்கினேன்').map((n) => n.value)).toContain(500);
+  });
+
+  it('reads the retroflex form of 800', () => {
+    expect(spokenNumbers('திராசரிக்கு எட்நூறு ரூபா செலவாட்சி').map((n) => n.value)).toContain(800);
+  });
+
+  it('reads 60 and 90, which were absent entirely', () => {
+    expect(spokenNumbers('ஆட்டோவுக்கு அறுபது ரூபாய் கொடுத்தேன்').map((n) => n.value)).toContain(60);
+    expect(spokenNumbers('டயப்பருக்கு தொண்ணூறு ரூபாய் செலவு').map((n) => n.value)).toContain(90);
+  });
+
+  it('reads the spoken compound forms of 150 and 250', () => {
+    expect(spokenNumbers('லஞ்சுக்கு நூத்தம்பது ரூபா').map((n) => n.value)).toContain(150);
+    expect(
+      spokenNumbers('பெட்ரோலுக்கு இரநூத்தம்பது ரூபாய் போட்டேன்').map((n) => n.value)
+    ).toContain(250);
+  });
+
+  it('reads 5000 as the recogniser spells it', () => {
+    expect(spokenNumbers('ரமேஷ் கிட்ட அஞ்சரை ரூபா வாங்கினேன்').map((n) => n.value)).toContain(5000);
+  });
+
+  it('still reads the compound total, not only the variant', () => {
+    // "one thousand five hundred" must stay 1500 and not become 1100.
+    expect(spokenNumbers('ஆயிரத்து ஐநூறு ரூபாய்').map((n) => n.value)).toContain(1500);
+  });
+});

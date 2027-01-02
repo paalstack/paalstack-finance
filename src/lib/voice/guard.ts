@@ -146,6 +146,16 @@ const INCOMING_MARKERS = [
   'கிடைத்தது',
   'வந்தது',
   'கிடைத்த',
+  /**
+   * IndicConformer spells "paid" two more ways than the pack did.
+   *
+   * The pack wrote கட்டினேன் for a bill paid. The model returns பண்ணேன் for a
+   * Tanglish "pay pannen", and without this the guard asked "was that money you
+   * spent or received?" on an utterance that plainly said spent.
+   */
+  'பண்ணேன்',
+  'பண்ணேன்',
+  'செலவாட்சி',
   // Hindi script: came / received.
   'आया',
   'आयी',

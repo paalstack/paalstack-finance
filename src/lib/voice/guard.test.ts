@@ -365,3 +365,13 @@ describe('malformed comma grouping', () => {
     expect(decision.action).toBe('write');
   });
 });
+
+describe('direction markers the recogniser actually emits', () => {
+  it('accepts பண்ணேன் as a spend', () => {
+    expect(utteranceStatesDirection('எலெகடரி பில்லுக்கு ஆயிரத்த நூறு ரூபாய பே பண்ணேன்')).toBe(true);
+  });
+
+  it('accepts செலவாட்சி as a spend', () => {
+    expect(utteranceStatesDirection('திராசரிக்கு எட்நூறு ரூபா செலவாட்சி')).toBe(true);
+  });
+});

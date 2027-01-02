@@ -141,6 +141,39 @@ const UNITS: { words: string[]; value: number }[] = [
   { words: ['நூறு'], value: 100 },
   { words: ['ஆயிரம்'], value: 1_000 },
 
+  /**
+   * Spellings IndicConformer actually returns.
+   *
+   * The list above was written from the recording pack's own word forms, which
+   * is circular: it only knows the words the person who wrote the prompts used.
+   * Run against IndicConformer's Tamil model, every clip came back as Tamil
+   * number words, and six of them were spellings the lexicon did not have, so
+   * `spokenNumbers` reported no number at all and the guard refused a
+   * transaction it had extracted correctly.
+   *
+   * Each pair is the variant against the form it degrades from:
+   *
+   *   ஐநூறு      for ஐந்நூறு (500)      - dropped a ன
+   *   எட்நூறு     for எண்ணூறு (800)      - the ண doubled into a retroflex
+   *   இரநூறு      for இருநூறு (200)      - dropped a ு
+   *   அறுபது      60, absent entirely
+   *   தொண்ணூறு    90, absent entirely
+   *   நூத்தம்பது   150, the spoken form of நூற்று ஐம்பது
+   *   இரநூத்தம்பது 250, likewise
+   *   அஞ்சாயிரம்   5000, "five thousand"
+   *
+   * Longer words win because `tokenise` sorts by length, so adding these does
+   * not make நூறு stop matching on its own.
+   */
+  { words: ['ஐநூறு'], value: 500 },
+  { words: ['எட்நூறு'], value: 800 },
+  { words: ['இரநூறு'], value: 200 },
+  { words: ['அறுபது'], value: 60 },
+  { words: ['தொண்ணூறு'], value: 90 },
+  { words: ['நூத்தம்பது'], value: 150 },
+  { words: ['இரநூத்தம்பது'], value: 250 },
+  { words: ['அஞ்சாயிரம்', 'அஞ்சரை'], value: 5_000 },
+
   // Telugu, as single words and phrases.
   { words: ['యాభై'], value: 50 },
   { words: ['నూరు'], value: 100 },

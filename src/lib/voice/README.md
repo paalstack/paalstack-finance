@@ -417,6 +417,112 @@ detection only picks among the languages in the loaded pack, so a
 `language match: 30/30` line from this run means nothing, and detection is
 unmeasured for this recogniser.
 
+## IndicConformer, run locally on CPU
+
+AI4Bharat's IndicConformer is the model this product should have been measured
+against from the start, because it is the only candidate trained on Indian
+languages rather than adapted to them.
+
+```bash
+~/.venvs/indicconformer/bin/python scripts/indicconformer-transcribe.py --out=/tmp/ic.json
+pnpm voice:asr-eval --asr=/tmp/ic.json
+```
+
+### What it costs to run
+
+| Checkpoint        | Size   | Load | Per clip     | Peak RSS |
+| ----------------- | ------ | ---- | ------------ | -------- |
+| multilingual 600M | 2.4 GB | 411s | not run      | 5.5 GB   |
+| Tamil large       | 500 MB | 29s  | 0.25 to 1.0s | 1.8 GB   |
+
+On a 6 vCPU i7-1255U with no GPU, decode is fast enough to be irrelevant. Load
+is the constraint: the multilingual file takes seven minutes and holds 5.5 GB,
+which on a 9.7 GB box shared with other services is the reason it is not a
+request-path option as shipped. A long-lived server process would pay that once.
+
+Getting it to load at all took a dozen pins, all recorded in the script's
+docstring. Two are not optional: NeMo 1.23 imports `torch.jit.script`, which
+torch 2.16 moved, and the `multilingual` tokenizer type exists only in
+AI4Bharat's NeMo fork, so the PyPI `nemo_toolkit` cannot load these checkpoints
+at all.
+
+### The multilingual checkpoint has no English
+
+This is a fact about the file, not a configuration mistake. Its tokenizer
+carries 22 Indic languages and no `en`, so `language_id='en'` raises
+`KeyError: 'en'` in the CTC decoder. A Tanglish clip can be forced through the
+Tamil head; an English clip cannot. So this model cannot replace the current
+recogniser on its own, and a deployment would need it beside Whisper or a hosted
+model.
+
+### The result that matters: it keeps amounts as words
+
+Tamil large, 19 Tamil and Tanglish clips:
+
+| Metric                  | Value         |
+| ----------------------- | ------------- |
+| usable                  | 15/19 (78.9%) |
+| amount field            | 15/19         |
+| unsafe writes           | **0**         |
+| would write / would ask | 12 / 7        |
+
+Recognition WER reads 51.8% and numbers intact 10/19, and both of those numbers
+are wrong about this model for one reason: **it writes amounts as Tamil number
+words, not digits.** `ஆயிரம்` for 1000, `இருபத்தந்துயிரம்` for 20000. A
+digit-string comparison scores every one of those as a lost number, and a WER
+computed against a Tanglish reference scores a correct Tamil transcript as
+100% error.
+
+The extractor reads the words and gets the amount right, which is why the field
+accuracy is 15/19 while `numbers intact` is 10/19. **The metric, not the model,
+is the thing that failed here.** The harness should count an amount as intact
+when either the digits or the spoken word for it survive, and it does not yet.
+
+And the two amounts every other recogniser has destroyed, it got right:
+
+| Clip       | Said | IndicConformer       | Whisper | tinyasr |
+| ---------- | ---- | -------------------- | ------- | ------- |
+| `r-tan-08` | 250  | `இரநூத்தம்பது` = 250 | 29      | 29      |
+| `r-tan-09` | 900  | `தொண்ணூறு` = 900     | 90      | 90      |
+
+That is the failure class this README has carried since the vehicle batch. A
+model trained on Tamil does not make it.
+
+### Six numeral spellings the guard did not know
+
+The first run through the guard asked on 12 of 19 clips, and six of those were
+the lexicon's fault, not the model's. `amount-check.ts` was written from the
+recording pack's own word forms, which is circular: it only knew the spellings
+the prompt author used.
+
+| Heard        | Standard         | Value |
+| ------------ | ---------------- | ----- |
+| ஐநூறு        | ஐந்நூறு          | 500   |
+| எட்நூறு      | எண்ணூறு          | 800   |
+| இரநூறு       | இருநூறு          | 200   |
+| அறுபது       | absent           | 60    |
+| தொண்ணூறு     | absent           | 90    |
+| நூத்தம்பது   | நூற்று ஐம்பது    | 150   |
+| இரநூத்தம்பது | இருநூற்று ஐம்பது | 250   |
+| அஞ்சரை       | ஐயாயிரம்         | 5000  |
+
+Adding them took would-write from 7 to 12 with unsafe writes still at 0, so the
+guard was being strict rather than wrong, but strict on a spelling it had no
+business requiring. `பண்ணேன்` and `செலவாட்சி` were added to the spend markers
+for the same reason.
+
+### What still fails
+
+Two clips fail for a reason no lexicon reaches. `r-tan-06` heard 1100 as
+`ஆயிரத்த நூறு` (a thousand a hundred) and the extractor read 1600.
+`r-tan-11` heard 5000 as `அஞ்சரை`, which is a misrecognition of a word, and the
+extractor returned 500. Both are the same class as the street batch's 29-for-250:
+the transcript holds a plausible wrong number and no downstream check can tell.
+Both were caught by asking, not by knowing.
+
+`r-tan-12` heard 180 as `நூத்தம்பது` (150) and asks on `unsupported_amount`,
+which is the right outcome.
+
 ## Adding a case
 
 Add to `evalCases` in `src/lib/voice/eval-cases.ts`. Every case needs a
