@@ -15,3 +15,4 @@ export * from './notifications';
 export * from './subscriptions';
 export * from './idempotency-keys';
 export * from './mcp-tokens';
+export * from './mcp-audit';

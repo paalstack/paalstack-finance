@@ -9,3 +9,4 @@ export * from './use-recurring-transactions';
 export * from './use-categories';
 export * from './use-dashboard-summary';
 export * from './use-subscription';
+export * from './use-mcp-audit';

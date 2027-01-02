@@ -43,6 +43,7 @@ recovered; losing it means minting another, which is why revoking is cheap.
 | `write-tools.ts`           | `add_transaction`. Scope check, idempotency, the read-back line.           |
 | `auth.ts`                  | bearer header to a verified principal, or a 401.                           |
 | `server.ts`                | builds one `McpServer` per request from a verified identity.               |
+| `audit.ts`                 | records every write and every failure. Redaction, paging, the record rule. |
 | `src/app/api/mcp/route.ts` | the endpoint. Verifies the token, establishes the scope, then delegates.   |
 
 ## Three things that are easy to get wrong
@@ -82,6 +83,7 @@ Two scripts cover the wire, and both need `pnpm build` first:
 pnpm tsx --env-file=.env.local scripts/verify-mcp.ts        # reads, isolation, revocation
 pnpm tsx --env-file=.env.local scripts/verify-mcp-write.ts  # writes, replay, balance
 pnpm tsx --env-file=.env.local scripts/verify-mcp-token-api.ts  # token lifecycle, escalation
+pnpm tsx --env-file=.env.local scripts/verify-mcp-audit.ts      # what the trail records
 ```
 
 Each one spawns `next start` on its own port, mints real tokens, drives a real MCP
@@ -90,9 +92,68 @@ seeded account balance to the exact paisa it started at, and finds its rows by
 description as well as by id, because a run that throws mid-write never records
 the id.
 
+## The audit trail
+
+`last_used_at` answers "when". The audit trail answers who, what, with which
+arguments, and what came back, which is the question a user actually asks when
+they revoke a token.
+
+Every tool call passes through one wrapper in `server.ts`, so a tool added later
+is recorded without anyone remembering to record it. That is the only reason the
+coverage claim is true.
+
+| Call                   | Recorded                                  |
+| ---------------------- | ----------------------------------------- |
+| A write that succeeded | yes, with arguments and the resulting ids |
+| A write that failed    | yes, with the error code and message      |
+| A read that failed     | yes: a refused read is a scope probe      |
+| A read that succeeded  | no                                        |
+
+Successful reads are dropped deliberately. The read ceiling is 300 a minute, and
+storing every one would make the table a request log with a retention problem
+while adding nothing to either question the trail exists to answer.
+
+Three properties that are tested rather than assumed:
+
+- **No credential reaches the table.** `args` and `result` pass through `redact`,
+  which removes by _field name_ (`token`, `password`, `apiKey`, `authorization`,
+  ...) rather than by matching a known secret format. A value-shape regex would
+  miss the next credential format.
+- **A failed audit write cannot fail the call.** `recordMcpCall` swallows its own
+  errors and logs them. An audit insert that rolled back a committed transaction
+  would turn a working ledger into an outage, and the ledger matters more.
+- **The table is append-only for users.** RLS grants `SELECT` own rows and
+  nothing else. A user who could delete a row has turned evidence into a
+  suggestion.
+
+Reading it:
+
+```bash
+GET /api/mcp-audit?limit=25&before=<iso>&mutating=true
+```
+
+Session-authenticated, never by a `pfm_` token: a compromised credential that
+could read its own trail would learn what the user has already noticed.
+
+The screen is at `/settings/assistant`.
+
+Verifying a change to it needs a real database, because the wrapper, the insert
+and the redaction only exist together at runtime:
+
+```bash
+DATABASE_URL=postgres://postgres:test@localhost:55433/finance \
+  pnpm tsx --env-file=.env.local scripts/verify-mcp-audit.ts
+```
+
+31 checks: a successful read leaves no row, a write leaves one with its
+arguments, a validation failure leaves one with `VALIDATION_ERROR`, a replay is
+recorded as a success, a refused read leaves one, no token plaintext appears
+anywhere in the table, and the reader scopes to its own user.
+
 ## What is not built
 
-- No audit trail. `last_used_at` records when a token was used, not what it did.
+- ~~No audit trail~~ Built: see below. `update_transaction` and `delete_transaction`
+  are still unbuilt, and the audit trail was their gate.
 - No `update_transaction` or `delete_transaction`. Both are in the PRD and both
   wait on the audit trail, because an unattended delete has no recovery.
 - No transfer support. It needs a second account and a read-back naming both

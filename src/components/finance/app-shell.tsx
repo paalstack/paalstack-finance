@@ -19,6 +19,7 @@ const NAV_ITEMS = [
   { href: '/loans', label: 'Loans & EMI' },
   { href: '/reports', label: 'Reports' },
   { href: '/settings/family', label: 'Family' },
+  { href: '/settings/assistant', label: 'Assistant' },
   { href: '/settings/billing', label: 'Billing' },
 ] as const;
 

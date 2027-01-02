@@ -391,8 +391,12 @@ The integration layer that makes the backend independent of any one client.
   when the DSN is unset.
 - PostHog is the analytics provider, proxied through `/ingest`. Tracked events:
   `login_completed`, `signup_completed`, `ai_message_sent`, `checkout_started`.
-- **Planned:** an audit trail for assistant-authored writes. Today a write records
-  no source, token or tool call, so a bad assistant write cannot be attributed.
+- Assistant-authored writes are attributed. Every MCP tool call is recorded in
+  `mcp_audit_log` with the token that made it, the arguments it was given and the
+  ids it produced, and the user reads that trail at `/settings/assistant`. The
+  voice path still records no source marker on the transaction row itself: a voice
+  write reaches the ledger through the same action an MCP write does, so it is
+  attributed to the token, not to the channel.
 
 ### 4.6 Accessibility and UX
 

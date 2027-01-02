@@ -127,6 +127,13 @@
       "when": 1798721563742,
       "tag": "0017_mcp_tokens_scopes_not_empty",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798854299457,
+      "tag": "0018_puzzling_vindicator",
+      "breakpoints": true
     }
   ]
 }

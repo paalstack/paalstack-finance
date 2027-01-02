@@ -1315,18 +1315,83 @@ than rejected.
 
 Stated here rather than left to be discovered:
 
-- **No audit trail of tool calls.** `mcp_tokens.last_used_at` records _when_ a
-  token was used, not _what_ it did. There is no table of MCP writes. For a
-  finance product that is a real gap, and it is the next thing to build before
-  letting a non-owner use a write token.
 - **`monthlyTrend` is not family-narrowed.** `get_spending_summary` says so in its
   result when a `familyId` is supplied, rather than silently ignoring it for one
   of its four outputs.
-- **No `update_transaction` or `delete_transaction`.** Both are in the PRD. They
-  are deliberately absent until the audit trail exists, because an unattended
-  delete is the one operation with no recovery.
+- **No `update_transaction` or `delete_transaction`.** Both are in the PRD. The
+  audit trail they were waiting on now exists (§15.8), so the remaining work is
+  the tools themselves. An unattended delete is still the one operation with no
+  recovery, so it needs a soft-delete column rather than a row removal.
 - **The rate limiter is in-process.** Effective ceiling is `60 × instances` for
   writes and `300 × instances` for reads.
+
+### 15.8 The audit trail
+
+Every MCP tool call passes through one wrapper in `src/lib/mcp/server.ts`, so
+coverage does not depend on each tool remembering to record itself.
+
+**`GET /api/mcp-audit`** is session-authenticated, never by a `pfm_` token. A
+compromised credential that could read its own trail would learn what the user
+has already noticed and time its next write around that.
+
+| Query      | Meaning                                   |
+| ---------- | ----------------------------------------- |
+| `limit`    | 1..100, default 25                        |
+| `before`   | ISO timestamp cursor; rows strictly older |
+| `mutating` | `true` shows only writes                  |
+
+**200 OK**
+
+```json
+{
+  "success": true,
+  "data": {
+    "entries": [
+      {
+        "id": "…",
+        "tokenId": "…",
+        "tool": "add_transaction",
+        "mutating": true,
+        "outcome": "success",
+        "errorCode": null,
+        "errorMessage": null,
+        "durationMs": 41,
+        "args": { "amount": 120, "type": "expense", "description": "coffee" },
+        "result": { "transaction": { "id": "…" }, "replayed": false },
+        "createdAt": "2027-01-02T01:58:00.000Z"
+      }
+    ],
+    "total": 12,
+    "nextBefore": "2027-01-02T01:58:00.000Z"
+  }
+}
+```
+
+`nextBefore` is null when the page was short, so a client stops instead of
+polling an empty cursor.
+
+**What is recorded, and what is not.**
+
+| Call                   | Recorded                             |
+| ---------------------- | ------------------------------------ |
+| A write that succeeded | yes                                  |
+| A write that failed    | yes, with `errorCode`                |
+| A read that failed     | yes: a refused read is a scope probe |
+| A read that succeeded  | no                                   |
+
+Dropping successful reads is deliberate. At the 300-a-minute read ceiling this
+would be a request log with a retention problem, and it answers neither question
+the trail exists for.
+
+**Three properties, each tested:**
+
+1. **No credential reaches the table.** Arguments and results pass through
+   `redact`, which removes by field name rather than by matching a known secret
+   format. A shape-based regex misses the next credential format.
+2. **A failed audit write never fails the call.** The recorder swallows its own
+   errors and logs them at error level. The ledger is the more important record.
+3. **The table is append-only for users.** RLS grants `SELECT` on own rows and
+   nothing else, so a user cannot rewrite their own history.
 
 ## 16. Voice Capture
 
@@ -1437,8 +1502,10 @@ number that is fixable and one that quietly corrupts a balance.
   place. Correcting means saying it again.
 - **`transfer` is refused**, matching the MCP write tool. It needs a read-back
   naming both accounts.
-- **No audit trail.** Same gap as §15.7: the transaction row records what was
-  written, not that a voice path wrote it.
+- **No channel marker on the row.** A voice write reaches the ledger through the
+  same action an MCP write does, so it is attributed to the token in the audit
+  trail (§15.8) rather than tagged as voice on the transaction itself. A
+  `source` column would be the honest fix if the distinction ever matters.
 
 ## 17. Scheduled Jobs
 

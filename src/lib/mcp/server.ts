@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 
+import { recordMcpCall } from './audit';
 import { normaliseScopes, type McpPrincipal } from './tokens';
 import { createReadTools, toolResult, type FinanceTool } from './tools';
 import { canWrite, createWriteTools } from './write-tools';
@@ -24,7 +25,7 @@ import { canWrite, createWriteTools } from './write-tools';
 export type McpServerIdentity = {
   /** The verified user every tool is closed over. */
   userId: string;
-  /** The token that proved it, so a tool can attribute a write if it needs to. */
+  /** The token that proved it, so a write can be attributed in the audit log. */
   tokenId: string;
   scopes: string[];
 };
@@ -42,8 +43,25 @@ const principalOf = (identity: McpServerIdentity): McpPrincipal => ({
   scopes: normaliseScopes(identity.scopes),
 });
 
-/** Registers one tool definition on a server. */
-const register = (server: McpServer, tool: FinanceTool, mutating: boolean): void => {
+/**
+ * Registers one tool definition on a server.
+ *
+ * Every call is wrapped in the audit recorder, and this is the only place it can
+ * be: `registerTool` is the single choke point that every tool, read or write,
+ * goes through. Recording inside each tool instead would mean nine call sites and
+ * a tenth tool added later that forgets.
+ *
+ * The wrapper is deliberately thin. It times the call, records the outcome, and
+ * re-throws so the SDK turns a failure into an `isError` result the agent can read.
+ * It does not swallow, translate or reshape anything: a tool that throws must
+ * still throw, or a refused write would look like a successful one.
+ */
+const register = (
+  server: McpServer,
+  tool: FinanceTool,
+  mutating: boolean,
+  identity: McpServerIdentity
+): void => {
   server.registerTool(
     tool.name,
     {
@@ -63,7 +81,50 @@ const register = (server: McpServer, tool: FinanceTool, mutating: boolean): void
         openWorldHint: false,
       },
     },
-    async (input: unknown) => toolResult(await tool.execute(input as never))
+    async (input: unknown) => {
+      const started = performance.now();
+      const duration = () => performance.now() - started;
+
+      try {
+        const result = await tool.execute(input as never);
+
+        /**
+         * Awaited, not fire-and-forget.
+         *
+         * A serverless function can be frozen the instant it returns, so a
+         * dangling audit insert is a row that sometimes exists. The cost is one
+         * insert on a path that already did a query and a transaction, and the
+         * recorder swallows its own errors, so this cannot fail the call.
+         */
+        await recordMcpCall({
+          userId: identity.userId,
+          tokenId: identity.tokenId || null,
+          tool: tool.name,
+          mutating,
+          outcome: 'success',
+          durationMs: duration(),
+          args: input,
+          result,
+        });
+
+        return toolResult(result);
+      } catch (error) {
+        await recordMcpCall({
+          userId: identity.userId,
+          tokenId: identity.tokenId || null,
+          tool: tool.name,
+          mutating,
+          outcome: 'error',
+          durationMs: duration(),
+          args: input,
+          error,
+        });
+
+        // Re-thrown untouched: the SDK formats a thrown error into an `isError`
+        // result, and the message is already written for the agent to act on.
+        throw error;
+      }
+    }
   );
 };
 
@@ -71,16 +132,16 @@ const register = (server: McpServer, tool: FinanceTool, mutating: boolean): void
 export const createFinanceMcpServer = (identity: McpServerIdentity): McpServer => {
   const server = new McpServer({
     name: 'paalstack-finance',
-    version: '0.2.0',
+    version: '0.3.0',
   });
 
   for (const tool of createReadTools(identity.userId)) {
-    register(server, tool, false);
+    register(server, tool, false, identity);
   }
 
   if (canWrite(identity.scopes)) {
     for (const tool of createWriteTools(principalOf(identity))) {
-      register(server, tool, true);
+      register(server, tool, true, identity);
     }
   }
 
