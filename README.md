@@ -101,6 +101,12 @@ pnpm db:studio         # Drizzle Studio (visual DB browser)
   customer manages their card or downloads invoices. The billing screen lists
   invoices itself, each linking to Razorpay's own invoice page, and changing a
   card on a live mandate is not offered because there is no API for it here.
+- **Plans are immutable.** Razorpay has no update or delete for a plan, in the
+  dashboard or the API — a wrong one stays in the account forever. A yearly plan
+  must be `period=yearly, interval=1`; expressing it as `monthly x 12` is accepted
+  and read as twelve _years_, which bills the customer once and then not again for
+  a decade. `pnpm billing:check-plans` asks Razorpay what each configured id
+  actually is and fails on a mismatch. Run it after changing `RAZORPAY_PLAN_*`.
 
 ## Deploying to Vercel
 
