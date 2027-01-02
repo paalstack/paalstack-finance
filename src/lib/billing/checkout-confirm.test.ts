@@ -10,6 +10,7 @@ vi.mock('./plans', async () => {
 });
 
 const { confirmCheckout } = await import('./checkout-confirm');
+const { getRazorpayPlanId } = await import('./plans');
 
 import type { RazorpaySubscriptionEntity } from './webhook-handlers';
 
@@ -26,11 +27,23 @@ import type { RazorpaySubscriptionEntity } from './webhook-handlers';
 
 const USER = 'user-abc';
 
+/**
+ * Resolved through the app's own lookup rather than read from the environment.
+ *
+ * The first version read `process.env.RAZORPAY_PLAN_PRO_MONTHLY` directly. That
+ * was a real id on the developer's machine and `undefined` on CI, so seven tests
+ * passed locally and failed on the runner with "Unknown plan on that
+ * subscription" - a green local suite proving nothing about CI. Asking
+ * `getRazorpayPlanId` means the fixture follows whatever the configuration
+ * actually is, and a plan-id change cannot silently break this file.
+ */
+const PRO_MONTHLY = getRazorpayPlanId('pro', 'monthly');
+
 const entity = (
   overrides: Partial<RazorpaySubscriptionEntity> = {}
 ): RazorpaySubscriptionEntity => ({
   id: 'sub_TEST0000000001',
-  plan_id: process.env.RAZORPAY_PLAN_PRO_MONTHLY ?? 'plan_pro_monthly',
+  plan_id: PRO_MONTHLY,
   status: 'active',
   current_start: 1_790_000_000,
   current_end: 1_792_000_000,

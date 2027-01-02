@@ -1,13 +1,76 @@
 import { and, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
-import { accounts, budgets, loans, notifications } from '@/lib/db/schema';
+import { accounts, budgets, loans, notifications, profiles } from '@/lib/db/schema';
 import { logger } from '@/lib/utils/logger';
 import { todayInIndia } from '@/lib/utils/today';
 
 import { budgetProgress } from '../api/reports';
 
 import type { BudgetProgress } from '@/types';
+
+/**
+ * Inserts producer rows, letting the unique index settle a race and surviving a
+ * deleted user.
+ *
+ * The producers still read which keys are already notified and filter them out,
+ * because that keeps the common case to one insert and gives an honest count. The
+ * read is not the guarantee: two overlapping runs can both see "not notified" and
+ * both insert, which produced a duplicate on 2027-01-02. `notifications_dedupe_key_unread_idx`
+ * is the guarantee, and a conflict means the other run won - not an error.
+ *
+ * `onConflictDoNothing` with no target covers the partial unique index, which a
+ * named target cannot express. The returned count is what actually landed, so the
+ * cron log reports real work rather than attempted work.
+ */
+const insertProducerRows = async (rows: (typeof notifications.$inferInsert)[]): Promise<number> => {
+  if (rows.length === 0) return 0;
+
+  const attempt = async (batch: (typeof notifications.$inferInsert)[]) =>
+    db
+      .insert(notifications)
+      .values(batch)
+      .onConflictDoNothing()
+      .returning({ id: notifications.id });
+
+  try {
+    return (await attempt(rows)).length;
+  } catch (error) {
+    /**
+     * One deleted user must not silence every other user's alerts.
+     *
+     * A batch insert is all-or-nothing and `notifications.user_id` has a foreign
+     * key. If any candidate's profile was deleted between the account select and
+     * this insert - a real race, since nothing locks the two reads together - the
+     * whole batch fails with 23503 and every alert in the run is lost. Found by
+     * this suite: a profile deleted by a parallel suite turned one dead id into a
+     * total failure, and the assertion that caught it was the one about failures,
+     * not about counts.
+     *
+     * On that specific error, drop the rows whose profile is gone and retry once.
+     * Anything else propagates: a genuine schema or connection problem should not
+     * be retried into silence.
+     */
+    const code = (error as { cause?: { code?: string } }).cause?.code;
+    if (code !== '23503') throw error;
+
+    const userIds = [...new Set(rows.map((row) => row.userId))];
+    const alive = await db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(inArray(profiles.id, userIds));
+    const aliveIds = new Set(alive.map((row) => row.id));
+
+    const survivors = rows.filter((row) => aliveIds.has(row.userId));
+    if (survivors.length === 0) return 0;
+
+    logger.warn('[notifications] Skipped alerts for deleted profiles', {
+      skipped: rows.length - survivors.length,
+    });
+
+    return (await attempt(survivors)).length;
+  }
+};
 
 /**
  * The notification producers that did not exist.
@@ -136,6 +199,7 @@ const produceBudgetAlerts = async (limit: number): Promise<number> => {
         message: row.isOverBudget
           ? `You have spent ${formatAmount(row.spent, row.currency)} of your ${formatAmount(row.limit, row.currency)} budget for ${row.name}.`
           : `You have reached your ${formatAmount(row.limit, row.currency)} budget for ${row.name}.`,
+        dedupeKey: `${row.budgetId}:${periodKey(row.period)}`,
         data: {
           dedupeKey: `${row.budgetId}:${periodKey(row.period)}`,
           budgetId: row.budgetId,
@@ -144,10 +208,8 @@ const produceBudgetAlerts = async (limit: number): Promise<number> => {
         isRead: false,
       }));
 
-    if (rows.length > 0) {
-      await db.insert(notifications).values(rows);
-      sent += rows.length;
-    }
+    /** Counts what landed, so a lost race is not reported as work done. */
+    sent += await insertProducerRows(rows);
   }
 
   return sent;
@@ -223,6 +285,7 @@ const produceLoanReminders = async (limit: number): Promise<number> => {
       type: 'loan_due' as const,
       title: 'Loan due soon',
       message: `Your ${loan.lender} loan is due on ${formatDate(loan.dueDate)}. The EMI is ${formatAmount(Number(loan.emiAmount), loan.currency)}.`,
+      dedupeKey: `${loan.id}:${loan.dueDate}`,
       data: {
         dedupeKey: `${loan.id}:${loan.dueDate}`,
         loanId: loan.id,
@@ -233,8 +296,7 @@ const produceLoanReminders = async (limit: number): Promise<number> => {
 
   if (rows.length === 0) return 0;
 
-  await db.insert(notifications).values(rows);
-  return rows.length;
+  return insertProducerRows(rows);
 };
 
 /**
@@ -295,14 +357,14 @@ const produceLowBalanceAlerts = async (limit: number): Promise<number> => {
       type: 'low_balance' as const,
       title: 'Low balance',
       message: `Your ${account.name} account is down to ${formatAmount(Number(account.balance), account.currency)}.`,
+      dedupeKey: `${account.id}:${today}`,
       data: { dedupeKey: `${account.id}:${today}`, accountId: account.id },
       isRead: false,
     }));
 
   if (rows.length === 0) return 0;
 
-  await db.insert(notifications).values(rows);
-  return rows.length;
+  return insertProducerRows(rows);
 };
 
 /**
@@ -400,7 +462,18 @@ export const produceNotifications = async ({
       producer.assign(count);
       if (count >= limit) outcome.truncated = true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const cause = (error as { cause?: { message?: string; code?: string } }).cause;
+      /**
+       * The cause, not just the wrapper.
+       *
+       * Drizzle's message is `Failed query: insert into ...`, which names the
+       * statement and nothing about why it failed. Logging only that made a
+       * foreign-key violation read as an unexplained insert failure until the
+       * cause was dug out by hand.
+       */
+      const message =
+        (cause?.message ?? (error instanceof Error ? error.message : String(error))) +
+        (cause?.code ? ` (${cause.code})` : '');
       outcome.failures.push({ producer: producer.name, error: message });
       logger.error('Notification producer failed', { producer: producer.name, error: message });
     }

@@ -162,6 +162,13 @@
       "when": 1798870499022,
       "tag": "0022_family_deleted_activity_action",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798889202014,
+      "tag": "0023_panoramic_bedlam",
+      "breakpoints": true
     }
   ]
 }

@@ -42,6 +42,25 @@ export default defineConfig({
       NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co',
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
       SUPABASE_SECRET_KEY: 'sb_secret_test',
+      /**
+       * Plan ids, so a unit test can resolve a plan without a developer's
+       * `.env.local`.
+       *
+       * This block only fills variables that are *unset*, so a local run still
+       * sees the real ids from `.env.local` while CI gets these. That asymmetry
+       * is exactly what broke CI on 2027-01-02: `checkout-confirm.test.ts` read
+       * `process.env.RAZORPAY_PLAN_PRO_MONTHLY` directly, which was a real id
+       * locally and `undefined` on the runner, so the suite passed on one
+       * machine and failed on the other with "Unknown plan".
+       *
+       * A test must not depend on the developer's environment. The ids here are
+       * obviously fake; the test resolves them through `getRazorpayPlanId` and
+       * asserts on whatever that returns, so either value works.
+       */
+      RAZORPAY_PLAN_PRO_MONTHLY: 'plan_test_pro_monthly',
+      RAZORPAY_PLAN_PRO_YEARLY: 'plan_test_pro_yearly',
+      RAZORPAY_PLAN_FAMILY_MONTHLY: 'plan_test_family_monthly',
+      RAZORPAY_PLAN_FAMILY_YEARLY: 'plan_test_family_yearly',
       DATABASE_URL: testDatabaseUrl ?? 'postgresql://test:test@localhost:5432/test',
     },
     // Nothing fails CI just because a fresh feature area hasn't grown tests

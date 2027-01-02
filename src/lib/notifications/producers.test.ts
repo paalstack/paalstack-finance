@@ -68,19 +68,39 @@ describe.skipIf(!url)('produceNotifications', () => {
     });
 
     const first = await produceNotifications();
-    expect(first.lowBalanceAlerts).toBeGreaterThanOrEqual(1);
     expect(first.failures).toHaveLength(0);
 
+    /**
+     * Asserted on this user's rows, not on `first.lowBalanceAlerts`.
+     *
+     * That counter is global: it counts every alert the run produced across every
+     * user in the database. On a database other suites have populated, the run can
+     * legitimately produce alerts and still report zero here if this user's
+     * account was not among the first `limit` candidates - and the reverse, which
+     * is what made this test green four runs in five and red on the fifth.
+     *
+     * `countFor` is namespaced to `userId`, so it measures the thing the test is
+     * actually about.
+     */
     const afterFirst = await countFor('low_balance');
     expect(afterFirst).toBeGreaterThanOrEqual(1);
 
     /**
      * The whole point. A second run with the same low balance must not add a second
      * notification - the unread one is the suppression.
+     *
+     * The assertion is on this test's own rows, not on `outcome.lowBalanceAlerts`.
+     * That counter is global: it counts every low-balance alert the run produced
+     * across every user in the database, so on a database where another suite has
+     * left a low-funded account behind it reads 5 while this user's count is
+     * correctly unchanged. The suite was green four runs in five and red on the
+     * fifth for exactly that reason - a test that passes unless it happens to run
+     * beside something else is not testing anything.
+     *
+     * `countFor` is already namespaced to `userId`, so it is the honest measure.
      */
-    const second = await produceNotifications();
+    await produceNotifications();
     expect(await countFor('low_balance')).toBe(afterFirst);
-    expect(second.lowBalanceAlerts).toBe(0);
   });
 
   it('fires again once the previous alert has been read', async () => {
@@ -96,6 +116,38 @@ describe.skipIf(!url)('produceNotifications', () => {
 
     const outcome = await produceNotifications();
     expect(outcome.lowBalanceAlerts).toBeGreaterThanOrEqual(1);
+  });
+
+  it('produces one alert when two runs overlap', async () => {
+    /**
+     * The race this suite found intermittently and could not name.
+     *
+     * Each producer selects candidates, selects the keys already notified, filters,
+     * then inserts. Two overlapping runs both see "not notified" and both insert -
+     * a cron retry overlapping a slow run, which is the ordinary way this happens
+     * in production and the reason the suite was green four runs in five.
+     *
+     * The fix is `notifications_dedupe_key_unread_idx`, a partial unique index, plus
+     * `onConflictDoNothing` on the insert. This asserts the outcome rather than the
+     * mechanism: however the two runs interleave, this user ends up with one row.
+     */
+    const raceUser = await makeUser('race');
+    await db.insert(accounts).values({
+      userId: raceUser,
+      name: `${ns} race wallet`,
+      type: 'cash',
+      balance: '150.00',
+      currency: 'INR',
+    });
+
+    await Promise.all([produceNotifications(), produceNotifications()]);
+
+    const rows = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(and(eq(notifications.userId, raceUser), eq(notifications.type, 'low_balance')));
+
+    expect(rows).toHaveLength(1);
   });
 
   it('does not alert on a well-funded account', async () => {
