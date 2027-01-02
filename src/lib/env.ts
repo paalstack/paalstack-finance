@@ -1,19 +1,61 @@
 import { createEnv } from '@t3-oss/env-nextjs';
 import { z } from 'zod';
 
+/**
+ * What Vercel writes into the build environment for a Sensitive variable.
+ *
+ * A variable marked Sensitive in the Vercel dashboard is deliberately withheld from
+ * `vercel build`: the CLI writes the literal string `[SENSITIVE]` in its place so a
+ * build script cannot print the value into a log. At runtime the real value is
+ * injected as normal, which is the entire point of the setting.
+ *
+ * That placeholder is 11 characters. `CRON_SECRET` was validated at `min(16)`, so the
+ * Preview Deploy job failed with
+ *
+ *     Invalid environment variables: [{ code: 'too_small', minimum: 16,
+ *       path: ['CRON_SECRET'] }]
+ *
+ * on a secret the operator had set correctly and never typed into a form. The schema
+ * was not wrong about the secret; it was wrong to believe the build environment could
+ * see it. Seen on 2027-01-02 on PR #23, the first pull request this repo ever sent
+ * through the Preview Deploy job - every earlier run of that workflow was a push to
+ * `main`, which is the Production environment, where the same secret is stored as
+ * `encrypted` and is visible to the build.
+ */
+const VERCEL_SENSITIVE_PLACEHOLDER = '[SENSITIVE]';
+
+/**
+ * An optional secret, where "the build cannot see it" reads as "not set".
+ *
+ * Applied only to optional variables, never to a required one. That line is the whole
+ * design: a deployment that cannot see `DATABASE_URL` should still refuse to boot,
+ * because starting with a fabricated value is worse than failing. But every variable
+ * below is already optional, every caller already handles absence, and a placeholder
+ * is absence - not a malformed value.
+ *
+ * `emptyStringAsUndefined` further down already covers the empty string, which is what
+ * an unset shell variable expands to. This covers the one other value that means the
+ * same thing.
+ */
+const optionalSecret = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess(
+    (value) => (value === VERCEL_SENSITIVE_PLACEHOLDER ? undefined : value),
+    schema.optional()
+  );
+
 export const env = createEnv({
   server: {
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     DATABASE_URL: z.string().url('DATABASE_URL must be a valid PostgreSQL connection string'),
     SUPABASE_SECRET_KEY: z.string().min(1),
-    SUPABASE_ACCESS_TOKEN: z.string().min(1).optional(),
+    SUPABASE_ACCESS_TOKEN: optionalSecret(z.string().min(1)),
 
     // AI insights — optional until a provider is wired up. lib/ai throws a
     // clear NotConfiguredError at call time when these are unset, rather
     // than silently returning fake data. `openrouter`/`nvidia` are
     // OpenAI-compatible providers with generous free-tier models.
     AI_PROVIDER: z.enum(['openai', 'openrouter', 'nvidia']).optional(),
-    AI_API_KEY: z.string().min(1).optional(),
+    AI_API_KEY: optionalSecret(z.string().min(1)),
     AI_MODEL: z.string().min(1).default('meta-llama/llama-3.3-70b-instruct:free'),
     AI_BASE_URL: z.url().optional(),
 
@@ -23,26 +65,26 @@ export const env = createEnv({
     // recording. Any OpenAI-compatible /v1/audio/transcriptions endpoint works:
     // OpenAI itself, Groq's Whisper, or a local faster-whisper server.
     TRANSCRIBE_BASE_URL: z.url().optional(),
-    TRANSCRIBE_API_KEY: z.string().min(1).optional(),
+    TRANSCRIBE_API_KEY: optionalSecret(z.string().min(1)),
     TRANSCRIBE_MODEL: z.string().min(1).default('whisper-1'),
     TRANSCRIBE_LANGUAGE: z.string().min(2).max(5).optional(),
 
     // Email delivery via Resend — optional. lib/email degrades gracefully when
     // unset: invite creation still succeeds and returns a shareable accept link.
-    RESEND_API_KEY: z.string().min(1).optional(),
+    RESEND_API_KEY: optionalSecret(z.string().min(1)),
     RESEND_FROM_EMAIL: z.string().min(1).default('PaalMoney <onboarding@paalstack.com>'),
 
     // Shared secret for the scheduled endpoints. Vercel sends it as a bearer
     // token when the invocation comes from a cron; anything else is rejected.
     // Optional so a local checkout does not need it, and the route answers 503
     // rather than running unprotected when it is unset.
-    CRON_SECRET: z.string().min(16).optional(),
+    CRON_SECRET: optionalSecret(z.string().min(16)),
 
     // Error monitoring via Sentry — optional. No-ops entirely when unset.
     SENTRY_DSN: z.url().optional(),
     SENTRY_ORG: z.string().min(1).optional(),
     SENTRY_PROJECT: z.string().min(1).optional(),
-    SENTRY_AUTH_TOKEN: z.string().min(1).optional(),
+    SENTRY_AUTH_TOKEN: optionalSecret(z.string().min(1)),
 
     // Product analytics via PostHog — optional. lib/analytics no-ops (with a
     // dev-only debug log) until this is set.
@@ -58,7 +100,7 @@ export const env = createEnv({
     // Razorpay takes a *plan* you create once in the dashboard, and a subscription
     // is then created against it. So these are plan ids (`plan_...`), not prices.
     RAZORPAY_KEY_ID: z.string().min(1).optional(),
-    RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
+    RAZORPAY_KEY_SECRET: optionalSecret(z.string().min(1)),
     /**
      * The outgoing secret during a Razorpay key rotation.
      *
@@ -69,8 +111,8 @@ export const env = createEnv({
      * and the webhook has its own `RAZORPAY_WEBHOOK_SECRET`. Left in place rather
      * than deleted so a rotation in progress does not break a running deploy.
      */
-    RAZORPAY_KEY_SECRET_PREVIOUS: z.string().min(1).optional(),
-    RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
+    RAZORPAY_KEY_SECRET_PREVIOUS: optionalSecret(z.string().min(1)),
+    RAZORPAY_WEBHOOK_SECRET: optionalSecret(z.string().min(1)),
     RAZORPAY_PLAN_PRO_MONTHLY: z.string().min(1).optional(),
     RAZORPAY_PLAN_PRO_YEARLY: z.string().min(1).optional(),
     RAZORPAY_PLAN_FAMILY_MONTHLY: z.string().min(1).optional(),
