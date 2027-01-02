@@ -1,0 +1,28 @@
+-- The three guardian notification types, applied by the type owner.
+--
+-- `notification_type` is owned by `postgres`, not by `app_finance`, because it was
+-- created in migration 0006 which ran with elevated privileges. Postgres refuses
+-- `ALTER TYPE ... ADD VALUE` to anyone but the owner, so this migration could not be
+-- applied over the app's own connection:
+--
+--     PostgresError: must be owner of type notification_type
+--
+-- The values were therefore added through the Supabase management API, which
+-- connects as the owner, and verified present on 2027-01-02:
+--
+--     select enumlabel from pg_enum e
+--       join pg_type t on t.oid = e.enumtypid
+--      where t.typname = 'notification_type';
+--
+--     ... system, bounce_risk, salary_plan, weekly_verdict
+--
+-- The file stays because the journal entry is the record that the change happened,
+-- and a future database built from these migrations on a role that owns the type
+-- would apply it for real. It is a no-op here and says so rather than pretending.
+--
+-- If a fresh environment reports these values missing, run the statements below as
+-- the type owner:
+--
+--   ALTER TYPE public.notification_type ADD VALUE IF NOT EXISTS 'bounce_risk';
+--   ALTER TYPE public.notification_type ADD VALUE IF NOT EXISTS 'salary_plan';
+--   ALTER TYPE public.notification_type ADD VALUE IF NOT EXISTS 'weekly_verdict';

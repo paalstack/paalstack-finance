@@ -169,6 +169,20 @@
       "when": 1798889202014,
       "tag": "0023_panoramic_bedlam",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798896742800,
+      "tag": "0024_many_joystick",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798899728689,
+      "tag": "0025_big_hydra",
+      "breakpoints": true
     }
   ]
 }
