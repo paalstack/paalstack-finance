@@ -94,8 +94,27 @@ export type TranscriptionOutcome = {
   degraded: boolean;
 };
 
+/**
+ * Whether a provider is configured, as a pure rule.
+ *
+ * Both variables, not either. The provider client needs a key to authenticate and
+ * a base URL to reach, so a deployment holding one and not the other cannot
+ * transcribe - and a check that accepted either would tell `/voice` that voice
+ * works on a deployment that answers 503 to every recording.
+ *
+ * Separated from `isTranscriptionEnabled` because `env` is a snapshot taken at
+ * module load: `process.env` is read once by `createEnv`, so a test that assigns
+ * `process.env.TRANSCRIBE_API_KEY` after import changes nothing and proves
+ * nothing. Passing the two values in makes the rule testable without a live
+ * provider or a second process.
+ */
+export const transcriptionConfigured = (
+  apiKey: string | undefined,
+  baseUrl: string | undefined
+): boolean => Boolean(apiKey && baseUrl);
+
 export const isTranscriptionEnabled = (): boolean =>
-  Boolean(env.TRANSCRIBE_API_KEY && env.TRANSCRIBE_BASE_URL);
+  transcriptionConfigured(env.TRANSCRIBE_API_KEY, env.TRANSCRIBE_BASE_URL);
 
 const TRANSCRIBE_MODEL = env.TRANSCRIBE_MODEL;
 

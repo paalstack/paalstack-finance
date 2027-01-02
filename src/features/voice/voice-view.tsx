@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Alert,
   Badge,
   Box,
   Button,
@@ -90,7 +91,17 @@ const readBody = async <T,>(response: Response): Promise<ApiResponse<T> | null> 
 const errorMessage = (body: ApiResponse<unknown> | null, fallback: string): string =>
   body && !body.success ? body.error.message : fallback;
 
-export const VoiceView = () => {
+type VoiceViewProps = {
+  /**
+   * Whether this deployment can transcribe at all.
+   *
+   * Defaults to `true` so a caller that has not resolved the flag behaves as it
+   * did before. The page passes the real answer, resolved server-side.
+   */
+  transcriptionEnabled?: boolean;
+};
+
+export const VoiceView = ({ transcriptionEnabled = true }: VoiceViewProps) => {
   const { data: accounts = [] } = useAccounts();
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -159,6 +170,17 @@ export const VoiceView = () => {
   const startRecording = useCallback(async () => {
     setError(null);
 
+    /**
+     * Belt and braces. The button is disabled when this is false, but the
+     * permission prompt is the expensive part: asking for the microphone and
+     * *then* failing means the customer has already been shown a browser dialog
+     * granting a capability that does nothing.
+     */
+    if (!transcriptionEnabled) {
+      setError('Voice capture is not available on this deployment yet.');
+      return;
+    }
+
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('This browser cannot record audio. Try Chrome, Edge or Safari.');
       return;
@@ -197,7 +219,7 @@ export const VoiceView = () => {
           : 'Microphone unavailable.'
       );
     }
-  }, [sendAudio]);
+  }, [sendAudio, transcriptionEnabled]);
 
   const stopRecording = useCallback(() => {
     recorderRef.current?.stop();
@@ -258,6 +280,90 @@ export const VoiceView = () => {
     return 'Not recorded';
   }, [decision]);
 
+  /**
+   * What fills the top card: the warning, the confirmation, or the recorder.
+   *
+   * Named rather than inlined because the three cases used to be a nested ternary
+   * inside the JSX, which read as two questions jammed into one expression. The
+   * order is the decision: a deployment that cannot transcribe shows the warning
+   * whatever the phase is, because no phase is reachable in that state.
+   *
+   * The warning exists because production has no transcription provider, and the
+   * recorder used to render anyway - the customer granted microphone permission
+   * and then every recording answered 503. The wording blames the deployment, not
+   * the customer, and points at the parts of the product that do work.
+   */
+  /**
+   * What fills the top card: the warning, the confirmation, or the recorder.
+   *
+   * Three branches rather than a ternary chain, because the chain read as two
+   * questions jammed into one expression and the linter was right to object. The
+   * order is the decision: a deployment that cannot transcribe shows the warning
+   * whatever the phase is, because no phase is reachable in that state.
+   *
+   * The warning exists because production has no transcription provider, and the
+   * recorder used to render anyway - the customer granted microphone permission
+   * and then every recording answered 503. The wording blames the deployment, not
+   * the customer, and points at the parts of the product that do work.
+   */
+  const renderPrimaryPanel = () => {
+    if (!transcriptionEnabled) {
+      return (
+        <Alert
+          colorVariant="warning"
+          title="Voice capture is not available yet"
+          description="Speech to text is still being set up on this deployment. Everything else works: you can add transactions, accounts, budgets and reports by hand, and the assistant can answer questions about them."
+        />
+      );
+    }
+
+    if (phase === 'done') {
+      return (
+        <Card contentClassName="gap-4">
+          <VStack className="items-start gap-2">
+            <Badge className="bg-success-soft text-success-foreground">Recorded</Badge>
+            <TypographyP>{transcript}</TypographyP>
+          </VStack>
+          <HStack className="gap-2">
+            <Button onClick={reset}>Record another</Button>
+          </HStack>
+        </Card>
+      );
+    }
+
+    return (
+      <Card contentClassName="gap-4">
+        <HStack className="gap-2">
+          {phase === 'recording' ? (
+            <Button onClick={stopRecording} className="bg-destructive text-destructive-foreground">
+              Stop
+            </Button>
+          ) : (
+            <Button onClick={() => void startRecording()} disabled={isBusy} isLoading={isBusy}>
+              {phase === 'transcribing' ? 'Listening...' : 'Record'}
+            </Button>
+          )}
+          {phase === 'review' && (
+            <Button variant="outline" onClick={reset}>
+              Discard
+            </Button>
+          )}
+        </HStack>
+
+        {phase === 'recording' && (
+          <TypographyMuted>Recording. Say the amount, what it was for, and when.</TypographyMuted>
+        )}
+
+        {transcript && (
+          <VStack className="items-start gap-1">
+            <TypographySmall className="text-muted-foreground">You said</TypographySmall>
+            <TypographyP>{transcript}</TypographyP>
+          </VStack>
+        )}
+      </Card>
+    );
+  };
+
   return (
     <Box className="flex flex-1 flex-col overflow-y-auto">
       <PageHeader
@@ -266,52 +372,7 @@ export const VoiceView = () => {
       />
 
       <VStack className="max-w-2xl gap-4 p-6">
-        {phase === 'done' ? (
-          <Card contentClassName="gap-4">
-            <VStack className="items-start gap-2">
-              <Badge className="bg-success-soft text-success-foreground">Recorded</Badge>
-              <TypographyP>{transcript}</TypographyP>
-            </VStack>
-            <HStack className="gap-2">
-              <Button onClick={reset}>Record another</Button>
-            </HStack>
-          </Card>
-        ) : (
-          <Card contentClassName="gap-4">
-            <HStack className="gap-2">
-              {phase === 'recording' ? (
-                <Button
-                  onClick={stopRecording}
-                  className="bg-destructive text-destructive-foreground"
-                >
-                  Stop
-                </Button>
-              ) : (
-                <Button onClick={() => void startRecording()} disabled={isBusy} isLoading={isBusy}>
-                  {phase === 'transcribing' ? 'Listening...' : 'Record'}
-                </Button>
-              )}
-              {phase === 'review' && (
-                <Button variant="outline" onClick={reset}>
-                  Discard
-                </Button>
-              )}
-            </HStack>
-
-            {phase === 'recording' && (
-              <TypographyMuted>
-                Recording. Say the amount, what it was for, and when.
-              </TypographyMuted>
-            )}
-
-            {transcript && (
-              <VStack className="items-start gap-1">
-                <TypographySmall className="text-muted-foreground">You said</TypographySmall>
-                <TypographyP>{transcript}</TypographyP>
-              </VStack>
-            )}
-          </Card>
-        )}
+        {renderPrimaryPanel()}
 
         {error && (
           <Box className="border-destructive/50 bg-destructive-soft rounded-md border p-3">
