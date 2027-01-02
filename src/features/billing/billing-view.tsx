@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Alert,
   Box,
   Button,
   Card,
@@ -160,6 +161,21 @@ export const BillingView = () => {
       <PageHeader title="Billing" description="Manage your plan and see your invoices" />
 
       <Box className="space-y-6 p-6">
+        {/*
+          Said once, above the cards, rather than as a toast per click. A toast
+          disappears; this stays until the deployment is configured, which is the
+          only thing that resolves it. The customer cannot fix it and is not asked
+          to - the wording says the feature is not available yet, not that their
+          payment failed.
+        */}
+        {subscription && !subscription.billingEnabled && (
+          <Alert
+            colorVariant="warning"
+            title="Plans are not on sale yet"
+            description="Card payments are still being set up. You are on the free plan and nothing has been charged. This page will show prices and let you upgrade once billing is live."
+          />
+        )}
+
         {isLoading || !subscription ? (
           <LoadingState label="Loading subscription…" />
         ) : (
@@ -212,6 +228,7 @@ export const BillingView = () => {
               currentPlan={subscription?.plan ?? 'free'}
               isCurrentPeriodCancelling={Boolean(subscription?.cancelAtPeriodEnd)}
               isBusy={isBusy}
+              billingEnabled={subscription?.billingEnabled ?? false}
               onSelect={(selected) => void handleSelectPlan(selected)}
             />
           ))}

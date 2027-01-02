@@ -472,8 +472,11 @@ The integration layer that makes the backend independent of any one client.
   against a pre-created plan and returns its id; the browser opens Razorpay
   Checkout with it. The customer never leaves the page, so there is no success URL.
 - **Two paths grant the plan**, and both write the same resolved state keyed on the
-  user: the Checkout callback (`/api/subscriptions/verify`, signature-checked) and
-  the webhook, which is the source of truth. Whichever lands first wins.
+  user: the Checkout callback (`/api/subscriptions/verify`, which confirms the
+  subscription's `notes.userId` is the caller) and the webhook, which is the source
+  of truth. Whichever lands first wins. Neither checks the Checkout signature: it
+  does not reproduce from the key secret on this account, and ownership is the
+  stronger proof anyway.
 - **No customer portal exists.** Razorpay has none — the dashboard is the
   merchant's and Checkout is a modal. The billing screen lists invoices itself,
   each linking to Razorpay's own invoice page. Changing a card on a live mandate

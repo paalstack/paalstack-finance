@@ -92,10 +92,11 @@ pnpm db:studio         # Drizzle Studio (visual DB browser)
 - **Billing** (`/settings/billing`): Razorpay Subscriptions. The browser
   opens Razorpay Checkout as a modal against a subscription the server has
   already created, so the customer never leaves the page. Two paths can grant
-  the plan — the Checkout callback (`/api/subscriptions/verify`, which checks
-  the signature) and the webhook (`/api/webhooks/billing`, which is the source
-  of truth) — and both write the same resolved state, so whichever lands first
-  wins and the other is a no-op.
+  the plan — the Checkout callback (`/api/subscriptions/verify`, which confirms
+  ownership from the subscription's `notes.userId`) and the webhook
+  (`/api/webhooks/billing`, which is the source of truth) — and both trust the
+  same fact and write the same resolved state, so whichever lands first wins and
+  the other is a no-op.
 - **No customer portal.** Razorpay has none: there is no hosted page where a
   customer manages their card or downloads invoices. The billing screen lists
   invoices itself, each linking to Razorpay's own invoice page, and changing a

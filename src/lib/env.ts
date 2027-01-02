@@ -62,12 +62,12 @@ export const env = createEnv({
     /**
      * The outgoing secret during a Razorpay key rotation.
      *
-     * Razorpay keeps both secrets valid for up to 24 hours when you rotate with
-     * the "in 24 hours" option, and it signs Checkout callbacks with whichever
-     * secret is currently primary. Holding only one means a rotation silently
-     * breaks the browser callback until the new secret is pasted in, which is
-     * exactly what happened on 2027-01-02: the callback carried a valid
-     * signature that this deployment could not verify.
+     * Kept as an accepted variable so an existing deployment's `.env` does not
+     * fail validation, but nothing reads it. It existed to let the Checkout
+     * callback accept a signature signed with either secret; the callback no
+     * longer verifies that signature at all (see `lib/billing/checkout-confirm.ts`),
+     * and the webhook has its own `RAZORPAY_WEBHOOK_SECRET`. Left in place rather
+     * than deleted so a rotation in progress does not break a running deploy.
      */
     RAZORPAY_KEY_SECRET_PREVIOUS: z.string().min(1).optional(),
     RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),

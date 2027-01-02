@@ -22,6 +22,11 @@ export type SubscriptionSummary = {
   cancelAtPeriodEnd: boolean;
   trialEndsAt: string | null;
   canceledAt: string | null;
+  /**
+   * False when the deployment has no Razorpay credentials. The screen uses this to
+   * stop offering an upgrade it cannot complete.
+   */
+  billingEnabled: boolean;
 };
 
 export const subscriptionQueryKeys = {
